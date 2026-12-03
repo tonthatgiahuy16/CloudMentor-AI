@@ -6,16 +6,16 @@ This document records the implementation status of CloudMentor AI at a specific 
 
 | Field | Value |
 | --- | --- |
-| Snapshot date | 2026-11-27 (working tree; historical baseline 2026-11-09 below) |
-| Git baseline | The four MVP commits are present on `main`, from `a114b50` through `5ac4967`; the working tree adds JWT auth/RBAC, observability, cosine vector-space pinning, Docker Compose, and the 488-test evidence update (uncommitted). |
-| Current milestone | MVP 1 policy versioning and date-aware retrieval, MVP 2 persisted onboarding quizzes, MVP 3 workspaces, JWT auth/RBAC, structured logging/pipeline metrics, and cosine-pinned retrieval are implemented in the current working tree. The Render configuration remains a constrained demo blueprint, not evidence of a deployed service. |
-| Overall state | PostgreSQL remains the system of record and Chroma a rebuildable derived index. Policy documents use `effective_from` and exclusive `effective_until` dates; RAG selects eligible document IDs before vector retrieval. Quiz definitions, questions, options, attempts, and answers are stored in PostgreSQL, with server-side grading and question source-version references. The current working tree enforces JWT authentication, `admin`/`employee` roles, owner-scoped attempt access, JSON logging, and cosine-space startup validation. |
+| Snapshot date | 2026-11-27 (merged on `main` at `a01a88f`; historical baseline 2026-11-09 below) |
+| Git baseline | MVP commits (`a114b50`–`5ac4967`), PR #50 (`d8a2f0c`), and PR #51 (`a01a88f`) are merged on `main`, including JWT auth/RBAC, observability, cosine vector-space pinning, Docker Compose, and the 488-test evidence update. |
+| Current milestone | MVP 1 policy versioning and date-aware retrieval, MVP 2 persisted onboarding quizzes, MVP 3 workspaces, JWT auth/RBAC, structured logging/pipeline metrics, and cosine-pinned retrieval are merged on `main`. The Render configuration remains a constrained demo blueprint, not evidence of a deployed service. |
+| Overall state | PostgreSQL remains the system of record and Chroma a rebuildable derived index. Policy documents use `effective_from` and exclusive `effective_until` dates; RAG selects eligible document IDs before vector retrieval. Quiz definitions, questions, options, attempts, and answers are stored in PostgreSQL, with server-side grading and question source-version references. `main` enforces JWT authentication, `admin`/`employee` roles, owner-scoped attempt access, JSON logging, and cosine-space startup validation. |
 | Local verification | `488 passed, 3 skipped, 2 warnings in 22.98s` for the full backend suite (3 opt-in MinIO/PostgreSQL integration cases skipped). Frontend `npm run lint` and `npm run build` passed. Live 39-case `cosine` retrieval sweep scored `27/27` (`100%`) at `0.50` and recommended `0.55`. Target Alembic revision is `f3b7c9d1e2a4` (applied locally). These are local checks, not CI or production deployment evidence. |
 
-## 2026-11-27 working-tree update (uncommitted)
+## 2026-11-27 update (merged on `main` via PR #51)
 
-The current working tree adds an authentication and authorization layer
-that is not yet part of the 2026-11-09 snapshot below:
+PR #51 (`a01a88f`) adds an authentication, observability, and retrieval
+safeguard layer on top of the 2026-11-09 snapshot below:
 
 - A `users` table with Argon2id password hashes, `POST /auth/token`
   issuing short-lived HS256 bearer tokens, and `admin`/`employee` roles.
@@ -52,7 +52,7 @@ deployment evidence. See
 [`AUTH_OBSERVABILITY_OPERATIONS.md`](./AUTH_OBSERVABILITY_OPERATIONS.md)
 for operator commands and the access policy.
 
-The four MVP commits on `main` contain the policy, quiz, and onboarding implementation described in this snapshot. The latest user-reported 439-test verification is recorded here but is not yet committed. The historical Phase 2.5 baseline and its post-evidence F01 and F02 remediation records are documented in [`PHASE2_RELIABILITY_MANIFEST.md`](./PHASE2_RELIABILITY_MANIFEST.md) and [`PHASE2_RELIABILITY_REPORT.md`](./PHASE2_RELIABILITY_REPORT.md); they do not establish production readiness or authorize a private beta.
+The MVP commits, PR #50 (`d8a2f0c`), and PR #51 (`a01a88f`) on `main` contain the policy, quiz, onboarding, authentication, observability, and retrieval-safeguard implementation described in this snapshot. The historical Phase 2.5 baseline and its post-evidence F01 and F02 remediation records are documented in [`PHASE2_RELIABILITY_MANIFEST.md`](./PHASE2_RELIABILITY_MANIFEST.md) and [`PHASE2_RELIABILITY_REPORT.md`](./PHASE2_RELIABILITY_REPORT.md); they do not establish production readiness or authorize a private beta.
 
 Report-only reconciliation drift is governed by [`RECONCILIATION_REPORT_ONLY_DRIFT_POLICY.md`](./RECONCILIATION_REPORT_ONLY_DRIFT_POLICY.md). The policy requires an operator-reviewed snapshot and exact-ID manifest; it does not add automatic cleanup.
 
@@ -106,10 +106,10 @@ A live local recovery was verified on 2026-10-17 against the application state m
 | Stale-ingestion recovery | Implemented operator workflow | Stale selection, processing heartbeat, dry-run/apply CLI, failure handling, and automated tests |
 | Subject metadata propagation | Implemented | Metadata flows through document, chunk, vector, retrieval, and chat layers |
 | Subject-scoped retrieval | Implemented | Retriever and chat orchestration tests plus live local verification |
-| Policy effective windows and date-aware RAG | Implemented in current working tree | `effective_from` and exclusive `effective_until` are stored in PostgreSQL; business-date handling and eligible-document filtering constrain retrieval, with version-aware citations. Migration: `7a2d5f1c9b31`. |
-| Onboarding quiz authoring, publication, and grading | Implemented in current working tree | PostgreSQL quiz, question, option, attempt, and answer tables; published quizzes use stored answer keys; server-side grading and score bounds are tested. Migration: `c4f1a9b2d7e5`. |
-| Quiz source lineage | Implemented in current working tree | Questions can retain `source_document_id` and `source_document_version`; quiz API and frontend expose source context. |
-| Employee and training-admin workspaces | Implemented with token-scoped navigation in current working tree | Frontend login stores a bearer token, attaches it to API calls, and shows pages allowed by the token role. Backend authentication and role checks now enforce the boundary; this is still a single-company demo identity model. |
+| Policy effective windows and date-aware RAG | Implemented on `main` | `effective_from` and exclusive `effective_until` are stored in PostgreSQL; business-date handling and eligible-document filtering constrain retrieval, with version-aware citations. Migration: `7a2d5f1c9b31`. |
+| Onboarding quiz authoring, publication, and grading | Implemented on `main` | PostgreSQL quiz, question, option, attempt, and answer tables; published quizzes use stored answer keys; server-side grading and score bounds are tested. Migration: `c4f1a9b2d7e5`. |
+| Quiz source lineage | Implemented on `main` | Questions can retain `source_document_id` and `source_document_version`; quiz API and frontend expose source context. |
+| Employee and training-admin workspaces | Implemented with token-scoped navigation on `main` | Frontend login stores a bearer token, attaches it to API calls, and shows pages allowed by the token role. Backend authentication and role checks now enforce the boundary; this is still a single-company demo identity model. |
 | Answer and source rendering | Implemented | Frontend renders context-constrained answers with document plus page, line-range, or paragraph-range references |
 | Document deletion | Implemented and automatically covered | PDF, TXT, and DOCX lifecycle tests verify Chroma removal, PostgreSQL `DELETED` state, and post-delete retrieval behavior |
 | Retained-source Chroma rebuild | Implemented through subject restore | Automated multi-format and failure-path rebuild tests plus live local-filesystem and MinIO cycles preserve source identity and lineage; the MinIO cycle rebuilt 14 TXT/DOCX/PDF chunks and preserved format-aware citations, and a live outage retry rebuilt the same document without duplicate vectors |
@@ -120,7 +120,7 @@ A live local recovery was verified on 2026-10-17 against the application state m
 | Answer-quality and faithfulness baseline | Implemented locally | Human-reviewed answer correctness, faithfulness, and refusal labels are combined with automated citation-coverage scoring from source lineage. The original narrow live baseline scored 3/3 answerable cases and 1/1 appropriate refusal; a later unanswerable-only run produced 3/3 correct refusals. Broader answer quality remains unmeasured. |
 | Gemini provider resilience | Implemented and automatically covered | The service retries transient Google SDK `429` and `503` errors plus timeout errors with bounded exponential backoff; retry exhaustion maps to a controlled `503`, other provider errors to `502`. No circuit breaker or provider fallback exists. |
 | Controlled public-demo configuration | Implemented, not deployed | Dockerfile, Render Blueprint, persistent-disk paths, CORS allow-listing, `/healthz`, dependency-checking `/readyz`, demo-mode mutation blocking, token-protected seed, and an in-memory chat limit are present. It remains a one-instance demo design, not production operations. |
-| Production operations | Partially addressed; not production-ready | Independent backups, tenant isolation, shared/distributed rate limiting, external monitoring/alerting, and an active deployment remain out of scope. JWT authentication, admin/employee authorization, JSON logging, and PostgreSQL-backed pipeline metrics are implemented in the current working tree. |
+| Production operations | Partially addressed; not production-ready | Independent backups, tenant isolation, shared/distributed rate limiting, external monitoring/alerting, and an active deployment remain out of scope. JWT authentication, admin/employee authorization, JSON logging, and PostgreSQL-backed pipeline metrics are implemented on `main`. |
 
 ## Verification evidence
 
@@ -280,10 +280,10 @@ PostgreSQL is the system of record for identity, metadata, and lifecycle state. 
 - The local F02 remediation snapshotted and removed 337 report-only derived chunks, after which the audit reported consistent stores. Future report-only drift remains manual and must follow the documented snapshot, classification, review, exact-ID manifest, apply, and verification procedure; the application does not automate this cleanup.
 - Legacy documents without source metadata still require the operator to locate and supply the correct original source file.
 - TXT input is limited to UTF-8. DOCX ingestion supports body paragraphs; non-empty tables are explicitly rejected, and headers, footers, text boxes, images, and other complex Word structures are not extracted.
-- The retrieval benchmark contains 14 cases, but its live retrieval evidence remains a local, small-fixture evaluation: 11 answerable cases, three unanswerable cases, and three distractors. Answer correctness, faithfulness, and refusal are still human-reviewed; broader relevance and answer quality are unbenchmarked.
+- The retrieval benchmark now contains 39 cases (27 answerable, 12 unanswerable), with a local `cosine` calibration sweep scoring `27/27` at `0.50` and recommending `0.55` (`26/27` hit rate, reducing unanswerable context returns from `11/12` to `7/12`); it remains a local fixture evaluation. Answer correctness, faithfulness, and refusal are still human-reviewed on a narrow baseline; broader relevance and answer quality are unbenchmarked.
 - CI does not run live PostgreSQL, Chroma, embedding, and Gemini as one integration workflow.
 - Structured operational logging exists as JSON request and pipeline-stage events with request ids and redaction; PostgreSQL-backed stage metrics exist. External metrics aggregation, tracing, and alerting remain incomplete.
-- JWT authentication and role-based authorization are implemented in the current working tree. Tenant isolation is not implemented. Chat rate limiting is process-local, so it is not sufficient for a horizontally scaled deployment.
+- JWT authentication and role-based authorization are implemented on `main`. Tenant isolation is not implemented. Chat rate limiting is process-local, so it is not sufficient for a horizontally scaled deployment.
 - `/healthz` and dependency-checking `/readyz` exist, but they are not monitoring, alerting, or proof of a deployed service.
 - A constrained Render demo configuration exists, but no active deployment is established. Its persistent disk is not an independent backup, and the token-protected demo seed requires operator handling.
 - Gemini retries only `429`, `503`, and timeout failures. There is no circuit breaker, provider fallback, retry jitter, or persisted checkpoint/cache for batch answer evaluation.
