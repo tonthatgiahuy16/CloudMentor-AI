@@ -1,26 +1,17 @@
 from io import BytesIO
 from typing import List
 
-from pypdf import PdfReader
+from app.rag.pdf_blocks import read_pdf_pages
 
 from app.core.logger import logger
 from app.models.document import Document
+from app.rag.docx_blocks import body_paragraphs
 from docx import Document as WordDocument
 from zipfile import BadZipFile
 
 from docx.opc.exceptions import (
     PackageNotFoundError,
 )
-
-def normalize_docx_paragraph_text(
-    text: str,
-) -> str:
-    return (
-        text
-        .replace("\r\n", " ")
-        .replace("\r", " ")
-        .replace("\n", " ")
-    )
 
 
 def read_docx_paragraphs(source) -> list[str]:
@@ -34,22 +25,7 @@ def read_docx_paragraphs(source) -> list[str]:
             "DOCX file is not valid"
         ) from exc
 
-    if any(
-        cell.text.strip()
-        for table in word_document.tables
-        for row in table.rows
-        for cell in row.cells
-    ):
-        raise ValueError(
-            "DOCX tables are not supported"
-        )
-
-    paragraphs = [
-        normalize_docx_paragraph_text(
-        paragraph.text
-        )
-        for paragraph in word_document.paragraphs
-    ]
+    paragraphs = body_paragraphs(word_document)
 
     if not paragraphs or not any(
         paragraph.strip()
@@ -82,20 +58,16 @@ class PDFLoader:
             filename,
         )
 
-        reader = PdfReader(
-            BytesIO(source_data)
-        )
-
         documents = [
             Document(
                 document_id=document_id,
                 subject_id=subject_id,
                 page=page_number,
                 source=filename,
-                text=page.extract_text() or "",
+                text=page_text,
             )
-            for page_number, page in enumerate(
-                reader.pages,
+            for page_number, page_text in enumerate(
+                read_pdf_pages(source_data),
                 start=1,
             )
         ]

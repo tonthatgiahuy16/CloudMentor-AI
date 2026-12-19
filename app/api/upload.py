@@ -33,6 +33,7 @@ from app.repos.subject_repository import (
 )
 
 from app.rag.loader import read_docx_paragraphs
+from app.rag.pdf_blocks import PDFTextError
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
@@ -262,6 +263,8 @@ async def upload_document(
                     )
                 )
 
+            except PDFTextError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             except Exception as exc:
                 raise HTTPException(
                     status_code=500,
@@ -307,6 +310,8 @@ async def upload_document(
             file_size_bytes=len(data),
         )
 
+    except PDFTextError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ActiveDocumentConflictError as exc:
         existing_document = exc.document
 

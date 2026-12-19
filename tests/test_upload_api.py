@@ -716,9 +716,9 @@ def test_upload_accepts_docx_and_passes_source_bytes(
             "DOCX file is empty",
         ),
         (
-            "table",
-            415,
-            "DOCX tables are not supported",
+            "empty_table",
+            400,
+            "DOCX file is empty",
         ),
         (
             "corrupt",
@@ -739,18 +739,8 @@ def test_upload_rejects_invalid_docx_before_writing(
         buffer = BytesIO()
         word_document = WordDocument()
 
-        if case == "table":
-            word_document.add_paragraph(
-                "Body paragraph"
-            )
-            table = word_document.add_table(
-                rows=1,
-                cols=1,
-            )
-            table.cell(0, 0).text = (
-                "Table content"
-            )
-
+        if case == "empty_table":
+            word_document.add_table(rows=1, cols=1)
         word_document.save(buffer)
         docx_data = buffer.getvalue()
 
@@ -849,3 +839,23 @@ def test_get_source_storage_uses_factory(
 
     assert result is source_storage
     storage_factory.assert_called_once_with()
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_unreadable_pdf_returns_422_for_upload_and_retry(tmp_path, retry):
+    from app.rag.pdf_blocks import PDFTextError
+
+    service = FailedDocumentPDFService() if retry else FakePDFService()
+    fail = Mock(side_effect=PDFTextError("PDF contains no readable text"))
+    if retry:
+        service.retry_failed_document = fail
+    else:
+        service.upload = fail
+    client, _ = make_client(tmp_path, service=service)
+    res = client.post(
+        "/upload/",
+        files={"file": ("policy.pdf", b"%PDF-1.4", "application/pdf")},
+        data={"subject_id": "7d13e6d0-ef38-4bf2-a5cf-a593517087e4"},
+    )
+    assert res.status_code == 422
+    assert res.json()["detail"] == "PDF contains no readable text"

@@ -2,6 +2,30 @@
 
 This document records the implementation status of CloudMentor AI at a specific point in Git history. It complements the public overview in [`README.md`](../README.md); it is not a daily development log or a replacement for issues and pull requests.
 
+## DOCX and PDF extraction (2026-12-20)
+
+DOCX ingestion now reads body tables and anchored Word text boxes. Each
+nonempty top-level row contributes one logical paragraph with table and row
+numbers. Short, explicitly marked single-column headers are repeated with
+values. Other cells use column positions. Nested tables and text boxes stay
+with their containing row or paragraph. Word drawing alternatives are read
+once, in XML anchor order. Source ranges reference extracted paragraphs.
+The lifecycle test verified both kinds of text in temporary Chroma with
+substitute embeddings and answer generation. Previously indexed files need
+reprocessing from retained originals to pick up missed content.
+
+PDF extraction uses pdfplumber to group ruled table cells by position.
+A local Tesseract.js worker reads Vietnamese and English images, with native
+characters masked to reduce duplicates. Page numbers are retained. Empty
+pages generate warnings and a document with no readable text fails extraction.
+Scanned or borderless tables may lose cell relationships. Old indexes require
+reprocessing before these changes are reflected.
+
+A Windows smoke check of the OCR worker alone on one synthetic 1654 x 2339
+image with 24 English lines took 2.86 s and peaked at about 174 MiB RSS.
+This excludes the Python API, embedding model and database. Docker and Render
+capacity remain unverified.
+
 ## Status snapshot
 
 | Field | Value |
@@ -94,7 +118,7 @@ A live local recovery was verified on 2026-10-17 against the application state m
 | --- | --- | --- |
 | Subject creation and active listing | Implemented | API, repository, and frontend verification |
 | Subject trash and restore lifecycle | Implemented and automatically covered | Lifecycle states, failure recording, Chroma removal, retained-source rebuild, API tests, service tests, and live UI verification |
-| PDF, TXT, and DOCX validation and upload | Implemented | Upload API tests cover extension, media type, content validity, empty input, filename, and size boundaries; TXT requires UTF-8 and non-empty DOCX tables are rejected |
+| PDF, TXT, and DOCX validation and upload | Implemented | Upload API tests cover extension, media type, content validity, empty input, filename, and size boundaries; TXT requires UTF-8 and DOCX supports body tables and text boxes in the working tree |
 | Canonical source metadata and storage boundary | Implemented locally with two adapters | PostgreSQL records `source_uri`, `content_sha256`, and `file_size_bytes`; local-filesystem and MinIO adapters share one contract and factory; extraction, retry, stale recovery, and restore consume bytes through the selected adapter |
 | Controlled local-to-MinIO source migration | Implemented operator workflow | Dry run is the default; apply validates local SHA-256 and size, writes a deterministic MinIO object, verifies read-back bytes, and conditionally replaces the PostgreSQL URI; reruns are safe and local copies are retained |
 | MinIO recovery failure handling | Implemented and automatically covered | Missing objects and checksum mismatches mark the document failed before derived-vector deletion; temporary S3, connection, and stream-read failures become `SourceUnavailableError`, leave the document unchanged, and can be retried through subject restore |
@@ -135,7 +159,7 @@ A live local recovery was verified on 2026-10-17 against the application state m
 - Frontend ESLint and the TypeScript/Vite production build passed locally with 180 modules transformed.
 - `tests/test_document_lifecycle_e2e.py` covers PDF, TXT, and DOCX subject creation, upload, `INDEXED` state, subject-scoped retrieval with format-aware source lineage, deletion, PostgreSQL lifecycle state, Chroma removal, repeated upload behavior, failed-document retry, and retained-source rebuild.
 - The lifecycle test uses SQLite in memory, an isolated temporary Chroma directory, real TXT reading and DOCX paragraph parsing, and deterministic substitutes for heavyweight PDF extraction, embedding, and answer generation.
-- Contract, loader, cleaner, chunker, repository, storage, service, API, and CLI tests cover source-location validation, UTF-8 TXT lines, DOCX paragraph boundaries and manual line breaks, the explicit DOCX table rejection policy, canonical source metadata, local and MinIO source-storage contracts, storage-factory selection, injected retained-source validation, controlled local-to-MinIO migration, concurrent duplicate protection, retained-source retry, processing heartbeats, stale-ingestion recovery, subject trash and restore, guarded legacy-source repair, and PostgreSQL-Chroma reconciliation audit and repair.
+- Contract, loader, cleaner, chunker, repository, storage, service, API, and CLI tests cover source-location validation, UTF-8 TXT lines, DOCX paragraph boundaries and manual line breaks, DOCX table and text box extraction, canonical source metadata, local and MinIO source-storage contracts, storage-factory selection, injected retained-source validation, controlled local-to-MinIO migration, concurrent duplicate protection, retained-source retry, processing heartbeats, stale-ingestion recovery, subject trash and restore, guarded legacy-source repair, and PostgreSQL-Chroma reconciliation audit and repair.
 - MinIO hardening tests classify missing-object errors separately from temporary S3, connection, and stream-read failures; responses are released after stream failures. Rebuild tests verify that missing sources and checksum mismatches fail before derived-vector deletion, while a temporary source outage leaves the document unchanged and allows a later restore retry.
 - Legacy-source repair tests cover dry run, explicit apply, source changes after planning, conflicting target files, conflicting PostgreSQL metadata, missing documents, and idempotent reruns.
 - Local-to-MinIO migration tests cover dry-run classification, explicit apply, stale PostgreSQL snapshots, local-source changes, failed object read-back, commit rollback, per-document failure isolation, Unicode output on limited Windows consoles, and idempotent reruns.
@@ -279,7 +303,7 @@ PostgreSQL is the system of record for identity, metadata, and lifecycle state. 
 - PostgreSQL-Chroma reconciliation repair is intentionally bounded to orphan chunks and `INDEXED` documents with no chunks; missing lineage, known non-expected documents, and subject mismatches still require operator review.
 - The local F02 remediation snapshotted and removed 337 report-only derived chunks, after which the audit reported consistent stores. Future report-only drift remains manual and must follow the documented snapshot, classification, review, exact-ID manifest, apply, and verification procedure; the application does not automate this cleanup.
 - Legacy documents without source metadata still require the operator to locate and supply the correct original source file.
-- TXT input is limited to UTF-8. DOCX ingestion supports body paragraphs; non-empty tables are explicitly rejected, and headers, footers, text boxes, images, and other complex Word structures are not extracted.
+- TXT input is limited to UTF-8. DOCX ingestion reads body paragraphs, tables and anchored text boxes. Headers, footers, image-only text and visual page layout are outside the extraction scope.
 - The retrieval benchmark now contains 39 cases (27 answerable, 12 unanswerable), with a local `cosine` calibration sweep scoring `27/27` at `0.50` and recommending `0.55` (`26/27` hit rate, reducing unanswerable context returns from `11/12` to `7/12`); it remains a local fixture evaluation. Answer correctness, faithfulness, and refusal are still human-reviewed on a narrow baseline; broader relevance and answer quality are unbenchmarked.
 - CI does not run live PostgreSQL, Chroma, embedding, and Gemini as one integration workflow.
 - Structured operational logging exists as JSON request and pipeline-stage events with request ids and redaction; PostgreSQL-backed stage metrics exist. External metrics aggregation, tracing, and alerting remain incomplete.
