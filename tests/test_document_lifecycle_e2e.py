@@ -689,6 +689,15 @@ def test_docx_lifecycle_upload_query_and_delete(
     word_document.add_paragraph(
         "Paragraph lineage is retained."
     )
+    word_document.add_table(rows=1, cols=1).cell(0, 0).text = "Policy exception"
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    word_document.add_paragraph().add_run()._r.append(parse_xml(
+        f'<w:pict {nsdecls("w")} xmlns:v="urn:schemas-microsoft-com:vml">'
+        '<v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>Approval required</w:t>'
+        '</w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict>'
+    ))
     word_document.save(buffer)
 
     docx_data = buffer.getvalue()
@@ -750,7 +759,9 @@ def test_docx_lifecycle_upload_query_and_delete(
 
     assert metadata["source"] == "lesson.docx"
     assert metadata["paragraph_start"] == 1
-    assert metadata["paragraph_end"] == 2
+    assert metadata["paragraph_end"] == 4
+    assert "Policy exception" in indexed["documents"][0]
+    assert "Approval required" in indexed["documents"][0]
     assert "page" not in metadata
     assert "line_start" not in metadata
     assert "line_end" not in metadata
@@ -773,7 +784,7 @@ def test_docx_lifecycle_upload_query_and_delete(
     assert source["line_range"] is None
     assert source["paragraph_range"] == [
         1,
-        2,
+        4,
     ]
 
     delete_response = client.delete(

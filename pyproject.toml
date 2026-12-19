@@ -7,6 +7,7 @@ python_files = [
   "test_chunker.py",
   "test_transform_pipeline.py",
   "test_loader.py",
+  "test_pdf_extraction.py",
   "test_retriever.py",
   "test_chat_service.py",
   "test_schemas.py",

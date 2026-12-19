@@ -18,3 +18,5 @@ evaluation
 .pytest-tmp-*
 __pycache__
 *.py[cod]
+
+scripts/pdf-ocr/node_modules

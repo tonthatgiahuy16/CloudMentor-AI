@@ -93,10 +93,16 @@ The full evidence record, historical runs, and limitations are in [Project Statu
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
    python -m pip install -r requirements.txt
+   npm ci --prefix scripts/pdf-ocr --ignore-scripts
    alembic upgrade head
    python -m scripts.create_user --employee-id admin --role admin
    python -m scripts.create_user --employee-id employee --role employee
    ```
+
+   PDF OCR uses Node.js 24 and local Vietnamese and English models. Install
+   the worker on the API host even when the frontend runs elsewhere.
+   Docker includes it. Text PDFs use pdfplumber. Scanned pages can take
+   longer and may require manual review, especially for tables.
 
    A new local environment starts empty. Sign in as `admin` to create a
    subject, upload a policy, and publish a quiz; then sign in as `employee`
