@@ -216,6 +216,7 @@ def test_chat_service_returns_format_aware_source_locations():
         {
             "chunk_id": "txt-chunk",
             "document_id": "txt-document",
+            "effective_date": None,
             "chunk_index": 0,
             "source": "lesson.txt",
             "page": None,
@@ -226,6 +227,7 @@ def test_chat_service_returns_format_aware_source_locations():
         {
             "chunk_id": "docx-chunk",
             "document_id": "docx-document",
+            "effective_date": None,
             "chunk_index": 0,
             "source": "lesson.docx",
             "page": None,

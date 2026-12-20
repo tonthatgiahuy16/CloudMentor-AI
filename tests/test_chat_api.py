@@ -85,6 +85,7 @@ def test_chat_returns_answer_and_sources():
                     "document_id": "document-1",
                     "chunk_index": 0,
                     "source": "chapter-1.pdf",
+                    "effective_date": "2026-01-01",
                     "page": 4,
                     "line_range": None,
                     "paragraph_range": None,

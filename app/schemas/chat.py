@@ -47,11 +47,17 @@ class ChatRequest(BaseModel):
         return normalized
 
 
+class ChatScope(BaseModel):
+    total_count: int
+    applicable_count: int
+
+
 class SourceResponse(BaseModel):
     chunk_id: str
     document_id: str
     chunk_index: int
     source: str
+    effective_date: date | None = None
     page: int | None = None
     line_range: tuple[int, int] | None = None
     paragraph_range: tuple[int, int] | None = None

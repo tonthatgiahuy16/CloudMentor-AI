@@ -8,6 +8,7 @@ from app.db_models.quiz import (
     QuizOption,
     QuizQuestion,
 )
+from app.db_models.subject import Subject
 
 
 class QuizRepository:
@@ -228,6 +229,39 @@ class QuizRepository:
             .order_by(QuizAttempt.started_at.asc())
             .all()
         )
+
+    def list_graded_attempts_for_employee(
+        self,
+        employee_id: str,
+    ) -> list[tuple[QuizAttempt, str, str, str | None]]:
+        rows = (
+            self.db.query(
+                QuizAttempt,
+                Quiz.title,
+                Quiz.subject_id,
+                Subject.name,
+            )
+            .join(Quiz, Quiz.quiz_id == QuizAttempt.quiz_id)
+            .outerjoin(Subject, Subject.subject_id == Quiz.subject_id)
+            .filter(
+                QuizAttempt.employee_id == employee_id,
+                QuizAttempt.status == "GRADED",
+            )
+            .order_by(
+                QuizAttempt.graded_at.desc(),
+                QuizAttempt.started_at.desc(),
+            )
+            .all()
+        )
+        return [
+            (
+                attempt,
+                quiz_title,
+                subject_id,
+                subject_name,
+            )
+            for attempt, quiz_title, subject_id, subject_name in rows
+        ]
 
     def get_attempt_answers(
         self,

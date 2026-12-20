@@ -15,10 +15,15 @@ EXPECTED_POLICY = {
     ("GET", "/healthz"): PUBLIC,
     ("GET", "/readyz"): PUBLIC,
     ("POST", "/auth/token"): PUBLIC,
+    ("POST", "/auth/login"): PUBLIC,
+    ("POST", "/auth/logout"): PUBLIC,
+    ("GET", "/auth/me"): AUTHENTICATED,
     ("POST", "/internal/demo-seed"): PUBLIC,
     ("GET", "/subjects/"): AUTHENTICATED,
+    ("GET", "/chat/scope"): AUTHENTICATED,
     ("POST", "/chat/"): AUTHENTICATED,
     ("GET", "/quizzes/"): AUTHENTICATED,
+    ("GET", "/quizzes/my-attempts"): AUTHENTICATED,
     ("GET", "/quizzes/{quiz_id}"): AUTHENTICATED,
     ("POST", "/quizzes/{quiz_id}/attempts"): AUTHENTICATED,
     ("GET", "/quizzes/attempts/{attempt_id}"): AUTHENTICATED,
@@ -133,6 +138,9 @@ def test_every_authenticated_route_requires_authentication():
     for method, path, route in _application_routes():
         policy = EXPECTED_POLICY.get((method, path))
         names = _dependency_names(route.dependant)
+
+        if policy == AUTHENTICATED and "require_admin" in names:
+            violations.append((method, path, names))
 
         if policy in {ADMIN, AUTHENTICATED} and not (
             "require_admin" in names

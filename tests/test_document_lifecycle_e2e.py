@@ -493,6 +493,25 @@ def test_document_lifecycle_upload_query_and_delete(client):
         == subject_id
     )
 
+    from datetime import timedelta
+    from app.core.date_utils import get_current_business_date
+
+    repo = client.app.state.document_repo
+    client.app.dependency_overrides[get_chat_service]().document_repo = repo
+    params = {"subject_id": subject_id}
+    today = get_current_business_date()
+    document.effective_from = today - timedelta(days=1)
+    document.effective_until = today
+    repo.db.commit()
+    assert client.get("/chat/scope", params=params).json() == {
+        "total_count": 1, "applicable_count": 0,
+    }
+    document.effective_until = None
+    repo.db.commit()
+    assert client.get("/chat/scope", params=params).json() == {
+        "total_count": 1, "applicable_count": 1,
+    }
+
     chat_response = client.post(
         "/chat/",
         json={
@@ -518,6 +537,7 @@ def test_document_lifecycle_upload_query_and_delete(client):
         chat_payload["sources"][0]["source"]
         == "lesson.pdf"
     )
+    assert chat_payload["sources"][0]["effective_date"] == document.effective_from.isoformat()
     assert chat_payload["sources"][0]["page"] == 1
 
     delete_response = client.delete(
@@ -525,6 +545,9 @@ def test_document_lifecycle_upload_query_and_delete(client):
     )
 
     assert delete_response.status_code == 200
+    assert client.get("/chat/scope", params=params).json() == {
+        "total_count": 0, "applicable_count": 0,
+    }
     assert delete_response.json() == {
         "document_id": payload["document_id"],
         "status": "DELETED",

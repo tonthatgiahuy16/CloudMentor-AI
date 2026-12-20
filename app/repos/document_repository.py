@@ -241,33 +241,52 @@ class DocumentRepository:
             .all()
         )
 
-    def list_applicable_document_ids(
-        self,
-        *,
-        subject_id: str,
-        as_of: date,
-    ) -> list[str]:
-        rows = (
-            self.db.query(Document.document_id)
-            .join(
-                Subject,
-                Subject.subject_id == Document.subject_id,
+    @staticmethod
+    def _applicable(as_of: date):
+        return and_(
+            Document.status == "INDEXED",
+            Document.effective_from.is_not(None),
+            Document.effective_from <= as_of,
+            or_(
+                Document.effective_until.is_(None),
+                Document.effective_until > as_of,
+            ),
+        )
+
+    def chat_scope(self, subject_id: str, as_of: date):
+        row = (
+            self.db.query(
+                func.count(Document.document_id),
+                func.count(Document.document_id).filter(self._applicable(as_of)),
             )
+            .select_from(Subject)
+            .outerjoin(Document, and_(
+                Document.subject_id == Subject.subject_id,
+                Document.status != "DELETED",
+            ))
+            .filter(Subject.subject_id == subject_id, Subject.status == "ACTIVE")
+            .group_by(Subject.subject_id)
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        return {"total_count": row[0], "applicable_count": row[1]}
+
+    def applicable_document_dates(
+        self, *, subject_id: str, as_of: date,
+    ) -> dict[str, date]:
+        rows = (
+            self.db.query(Document.document_id, Document.effective_from)
+            .join(Subject, Subject.subject_id == Document.subject_id)
             .filter(
                 Document.subject_id == subject_id,
-                Document.status == "INDEXED",
-                Document.effective_from.is_not(None),
-                Document.effective_from <= as_of,
-                or_(
-                    Document.effective_until.is_(None),
-                    Document.effective_until > as_of,
-                ),
                 Subject.status == "ACTIVE",
+                self._applicable(as_of),
             )
             .order_by(Document.document_id.asc())
             .all()
         )
-        return [row.document_id for row in rows]
+        return {row.document_id: row.effective_from for row in rows}
 
     def activate_policy_version(
         self,
