@@ -104,6 +104,11 @@ class FakeGradingService:
         self._maybe_raise()
         return self.list_result
 
+    def list_employee_attempt_results(self, employee_id):
+        self.calls.append(("list_employee_attempts", employee_id))
+        self._maybe_raise()
+        return self.list_result
+
     def _maybe_raise(self):
         if self.error is not None:
             raise self.error
@@ -522,3 +527,38 @@ def test_demo_mode_blocks_mutations(monkeypatch):
 
     assert response.status_code == 403
     assert service.calls == []
+
+
+def test_list_my_attempt_results_scopes_to_authenticated_employee():
+    service = FakeGradingService(
+        list_result=[
+            {
+                "attempt_id": "attempt-1",
+                "quiz_id": "quiz-1",
+                "employee_id": "new-hire-1",
+                "status": "GRADED",
+                "score": 1.0,
+                "correct_count": 1,
+                "total_questions": 1,
+                "graded_at": "2026-04-01T10:00:00+00:00",
+                "answers": [
+                    {
+                        "question_id": "question-1",
+                        "selected_option_id": "option-1",
+                        "correct_option_id": "option-1",
+                        "is_correct": True,
+                    }
+                ],
+                "quiz_title": "Cloud Security",
+                "subject_id": "subject-1",
+                "subject_name": "An toàn thông tin",
+            }
+        ]
+    )
+    client = make_client(grading_service=service)
+
+    response = client.get("/quizzes/my-attempts")
+
+    assert response.status_code == 200
+    assert response.json()[0]["employee_id"] == "new-hire-1"
+    assert service.calls == [("list_employee_attempts", "new-hire-1")]

@@ -1,13 +1,15 @@
 import json
+from datetime import date
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
 
 class DemoSeedService:
-    def __init__(self, *, subject_repo, pdf_service, seed_dir: Path):
+    def __init__(self, *, subject_repo, pdf_service, policy_version_service, seed_dir: Path):
         self.subject_repo = subject_repo
         self.pdf_service = pdf_service
+        self.policy_version_service = policy_version_service
         self.seed_dir = seed_dir
 
     def seed(self) -> dict:
@@ -16,6 +18,7 @@ class DemoSeedService:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             subject_name = manifest["subject"]
             documents = manifest["documents"]
+            effective_from = date.fromisoformat(manifest["effective_from"])
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise RuntimeError("Demo seed manifest is invalid") from exc
 
@@ -33,19 +36,30 @@ class DemoSeedService:
             source_path = self.seed_dir / filename
             data = source_path.read_bytes()
             digest = sha256(data).hexdigest()
-            if self.pdf_service.find_active_duplicate(
+            existing = self.pdf_service.find_active_duplicate(
                 subject_id=subject.subject_id, content_sha256=digest,
-            ) is not None:
+            )
+            if existing is not None:
+                if existing.effective_from is None:
+                    self.policy_version_service.activate(
+                        document_id=existing.document_id,
+                        effective_from=effective_from,
+                    )
                 skipped += 1
                 continue
+            document_id = str(uuid4())
             self.pdf_service.upload(
                 source_data=data,
                 subject_id=subject.subject_id,
                 chapter=chapter,
-                document_id=str(uuid4()),
+                document_id=document_id,
                 original_filename=filename,
                 content_sha256=digest,
                 file_size_bytes=len(data),
+            )
+            self.policy_version_service.activate(
+                document_id=document_id,
+                effective_from=effective_from,
             )
             seeded += 1
         return {"subject_id": subject.subject_id, "seeded": seeded, "skipped": skipped}

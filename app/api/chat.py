@@ -1,3 +1,4 @@
+from datetime import date
 from fastapi import (
     APIRouter,
     Depends,
@@ -6,13 +7,15 @@ from fastapi import (
     status,
 )
 from functools import lru_cache
+from app.api.documents import get_document_repository
+from app.core.date_utils import get_current_business_date
 from app.api.deps import require_authenticated
 from app.core.rate_limit import enforce_chat_rate_limit
 from app.llm.exceptions import (
     LLMProviderError,
     LLMProviderUnavailableError,
 )
-from app.schemas.chat import ChatRequest, ChatResponse
+from app.schemas.chat import ChatRequest, ChatResponse, ChatScope
 
 from app.core.database import SessionLocal
 from app.repos.document_repository import DocumentRepository
@@ -30,15 +33,15 @@ router = APIRouter(
 class ApplicableDocumentResolver:
     """Resolve applicable documents with a short-lived DB session."""
 
-    def list_applicable_document_ids(
+    def applicable_document_dates(
         self,
         *,
         subject_id: str,
         as_of,
-    ) -> list[str]:
+    ) -> dict[str, date]:
         db = SessionLocal()
         try:
-            return DocumentRepository(db).list_applicable_document_ids(
+            return DocumentRepository(db).applicable_document_dates(
                 subject_id=subject_id,
                 as_of=as_of,
             )
@@ -62,6 +65,18 @@ def get_chat_subject_repository():
         yield SubjectRepository(db)
     finally:
         db.close()
+
+
+@router.get("/scope", response_model=ChatScope)
+def chat_scope(
+    subject_id: str,
+    _=Depends(require_authenticated),
+    document_repo=Depends(get_document_repository),
+):
+    scope = document_repo.chat_scope(subject_id, get_current_business_date())
+    if scope is None:
+        raise HTTPException(status_code=404, detail="Active subject not found")
+    return scope
 
 
 @router.post(

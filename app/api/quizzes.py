@@ -11,6 +11,7 @@ from app.schemas.quiz import (
     AttemptResult,
     AttemptStartResponse,
     AttemptSubmitRequest,
+    EmployeeAttemptHistoryItem,
     QuizCreate,
     QuizCreateResponse,
     QuizOverview,
@@ -225,6 +226,19 @@ def start_attempt(
         if message == "Quiz not found":
             raise _not_found(message) from exc
         raise _conflict(message) from exc
+
+
+@router.get(
+    "/my-attempts",
+    response_model=list[EmployeeAttemptHistoryItem],
+)
+def list_my_attempt_results(
+    current_user=Depends(require_authenticated),
+    grading_service=Depends(get_quiz_grading_service),
+):
+    return grading_service.list_employee_attempt_results(
+        current_user.employee_id,
+    )
 
 
 @router.get(

@@ -278,6 +278,42 @@ class QuizGradingService:
             reverse=True,
         )
 
+        return self._build_attempt_results(graded_attempts)
+
+    def list_employee_attempt_results(
+        self,
+        employee_id: str,
+    ) -> list[dict[str, Any]]:
+        """Trả về toàn bộ lịch sử bài kiểm tra đã chấm của nhân viên từ PostgreSQL."""
+        rows = self.quiz_repo.list_graded_attempts_for_employee(employee_id)
+        if not rows:
+            return []
+
+        attempts = [attempt for attempt, _, _, _ in rows]
+        results_by_id = {
+            result["attempt_id"]: result
+            for result in self._build_attempt_results(attempts)
+        }
+
+        enriched: list[dict[str, Any]] = []
+        for attempt, quiz_title, subject_id, subject_name in rows:
+            enriched.append(
+                {
+                    **results_by_id[attempt.attempt_id],
+                    "quiz_title": quiz_title,
+                    "subject_id": subject_id,
+                    "subject_name": subject_name or "Chuyên mục chính sách",
+                }
+            )
+        return enriched
+
+    def _build_attempt_results(
+        self,
+        graded_attempts: list[Any],
+    ) -> list[dict[str, Any]]:
+        if not graded_attempts:
+            return []
+
         answers_by_attempt = (
             self.quiz_repo.get_answers_for_attempts(
                 [

@@ -7,6 +7,7 @@ from app.core.database import SessionLocal
 from app.repos.document_repository import DocumentRepository
 from app.repos.subject_repository import SubjectRepository
 from app.services.demo_seed_service import DemoSeedService
+from app.services.policy_version_service import PolicyVersionService
 from app.storage.source_storage_factory import create_source_storage
 
 router = APIRouter(prefix="/internal", tags=["Internal"])
@@ -26,11 +27,14 @@ def require_demo_seed_token(
 
 def get_demo_seed_service():
     from app.services.pdf_service import PDFService
+    from app.rag.vector_store import VectorStore
     db = SessionLocal()
     try:
+        document_repo = DocumentRepository(db)
         yield DemoSeedService(
             subject_repo=SubjectRepository(db),
-            pdf_service=PDFService(DocumentRepository(db), source_storage=create_source_storage()),
+            pdf_service=PDFService(document_repo, source_storage=create_source_storage()),
+            policy_version_service=PolicyVersionService(document_repo, VectorStore()),
             seed_dir=config.DEMO_SEED_DIR,
         )
     finally:

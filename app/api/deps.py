@@ -1,15 +1,19 @@
 """Shared FastAPI authentication and authorization dependencies."""
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 
+from app.core import config
 from app.core.database import SessionLocal
 from app.core.security import TokenError, decode_access_token
 from app.db_models.user import User
 from app.repos.user_repository import UserRepository
 
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
+oauth2_scheme = OAuth2PasswordBearer(
+    tokenUrl="/auth/token",
+    auto_error=False,
+)
 
 
 def get_db():
@@ -29,9 +33,19 @@ def _unauthorized(detail: str) -> HTTPException:
 
 
 def get_current_user(
-    token: str = Depends(oauth2_scheme),
+    request: Request,
+    bearer_token: str | None = Depends(oauth2_scheme),
     db=Depends(get_db),
 ) -> User:
+    token = (
+        bearer_token
+        if bearer_token is not None
+        else request.cookies.get(config.AUTH_COOKIE_NAME)
+    )
+
+    if not token:
+        raise _unauthorized("Not authenticated")
+
     try:
         payload = decode_access_token(token)
     except TokenError as exc:

@@ -268,3 +268,213 @@ def test_token_endpoint_rejects_wrong_password(quiz_db_session):
     assert response.json() == {
         "detail": "Incorrect employee_id or password",
     }
+
+
+def test_login_sets_httponly_cookie_and_logout_clears_it(quiz_db_session):
+    _create_user(
+        quiz_db_session,
+        employee_id="alice",
+        role="employee",
+    )
+    client = _client_with_db(quiz_db_session)
+
+    login_response = client.post(
+        "/auth/login",
+        data={
+            "username": "alice",
+            "password": "correct horse battery",
+        },
+    )
+
+    assert login_response.status_code == 200
+    assert config.AUTH_COOKIE_NAME in login_response.cookies
+    set_cookie_header = login_response.headers.get("set-cookie", "").lower()
+    assert "httponly" in set_cookie_header
+
+    me_response = client.get("/auth/me")
+    assert me_response.status_code == 200
+    assert me_response.json() == {
+        "employee_id": "alice",
+        "role": "employee",
+    }
+
+    logout_response = client.post("/auth/logout")
+    assert logout_response.status_code == 200
+    assert client.get("/auth/me").status_code == 401
+
+
+def test_token_endpoint_enforces_auth_rate_limit(quiz_db_session, monkeypatch):
+    from app.core.rate_limit import SlidingWindowRateLimiter
+
+    _create_user(quiz_db_session)
+    monkeypatch.setattr(
+        "app.core.rate_limit.auth_rate_limiter",
+        SlidingWindowRateLimiter(limit=2, window_seconds=60),
+    )
+    client = _client_with_db(quiz_db_session)
+
+    for _ in range(2):
+        res = client.post(
+            "/auth/token",
+            data={"username": "alice", "password": "wrong"},
+        )
+        assert res.status_code == 401
+
+    blocked = client.post(
+        "/auth/token",
+        data={"username": "alice", "password": "wrong"},
+    )
+    assert blocked.status_code == 429
+    assert blocked.headers.get("retry-after") == "60"
+
+
+def test_me_requires_authentication(quiz_db_session):
+    client = _client_with_db(quiz_db_session)
+    assert client.get("/auth/me").status_code == 401
+
+
+def test_login_endpoint_sets_cookie_without_exposing_token_in_body(quiz_db_session):
+    _create_user(
+        quiz_db_session,
+        employee_id="alice",
+        role="employee",
+    )
+    client = _client_with_db(quiz_db_session)
+
+    response = client.post(
+        "/auth/login",
+        data={
+            "username": "alice",
+            "password": "correct horse battery",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert "access_token" not in payload
+    assert payload["employee_id"] == "alice"
+    assert payload["role"] == "employee"
+    assert config.AUTH_COOKIE_NAME in response.cookies
+    assert client.get("/auth/me").status_code == 200
+
+
+def test_token_endpoint_does_not_set_browser_cookie(quiz_db_session):
+    _create_user(quiz_db_session, employee_id="alice", role="employee")
+    client = _client_with_db(quiz_db_session)
+
+    response = client.post(
+        "/auth/token",
+        data={"username": "alice", "password": "correct horse battery"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["access_token"]
+    assert config.AUTH_COOKIE_NAME not in response.cookies
+
+
+def test_bearer_token_takes_precedence_over_existing_cookie(quiz_db_session):
+    _create_user(quiz_db_session, employee_id="alice", role="employee")
+    _create_user(quiz_db_session, employee_id="bob", role="employee")
+    client = _client_with_db(quiz_db_session)
+    client.cookies.set(
+        config.AUTH_COOKIE_NAME,
+        create_access_token(employee_id="alice", role="employee"),
+    )
+
+    response = client.get(
+        "/me",
+        headers={
+            "Authorization": "Bearer "
+            + create_access_token(employee_id="bob", role="employee")
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["employee_id"] == "bob"
+
+    invalid = client.get(
+        "/me",
+        headers={"Authorization": "Bearer invalid-token"},
+    )
+    assert invalid.status_code == 401
+
+
+def test_rejected_login_keeps_request_id_and_cors_headers():
+    from app.main import app
+
+    origin = config.CORS_ALLOWED_ORIGINS[0]
+    response = TestClient(app).post(
+        "/auth/login",
+        headers={"Origin": origin, "X-Request-ID": "login-trace"},
+    )
+    assert response.status_code == 403
+    assert response.headers.get("access-control-allow-origin") == origin
+    assert response.headers.get("access-control-allow-credentials") == "true"
+    assert response.headers.get("x-request-id") == "login-trace"
+
+
+def test_csrf_middleware_blocks_cookie_mutations_without_custom_header():
+    from app.main import app
+
+    client = TestClient(app)
+    client.cookies.set(config.AUTH_COOKIE_NAME, "dummy-token")
+
+    blocked = client.post("/auth/logout")
+    assert blocked.status_code == 403
+    assert "CSRF check failed" in blocked.json()["detail"]
+
+    untrusted_origin = client.post(
+        "/auth/logout",
+        headers={
+            "Origin": "https://evil.example",
+            "X-Requested-With": "XMLHttpRequest",
+        },
+    )
+    assert untrusted_origin.status_code == 403
+
+    allowed = client.post(
+        "/auth/logout",
+        headers={
+            "Origin": config.CORS_ALLOWED_ORIGINS[0],
+            "X-Requested-With": "XMLHttpRequest",
+        },
+    )
+    assert allowed.status_code == 200
+
+
+def test_login_rejects_cross_site_form_and_untrusted_origin(quiz_db_session):
+    from app.main import app
+
+    _create_user(quiz_db_session, employee_id="alice", role="employee")
+    app.dependency_overrides[get_db] = lambda: quiz_db_session
+    try:
+        client = TestClient(app)
+        credentials = {
+            "username": "alice",
+            "password": "correct horse battery",
+        }
+        form_post = client.post("/auth/login", data=credentials)
+        assert form_post.status_code == 403
+
+        untrusted_origin = client.post(
+            "/auth/login",
+            data=credentials,
+            headers={
+                "Origin": "https://evil.example",
+                "X-Requested-With": "XMLHttpRequest",
+            },
+        )
+        assert untrusted_origin.status_code == 403
+
+        allowed = client.post(
+            "/auth/login",
+            data=credentials,
+            headers={
+                "Origin": config.CORS_ALLOWED_ORIGINS[0],
+                "X-Requested-With": "XMLHttpRequest",
+            },
+        )
+        assert allowed.status_code == 200
+        assert config.AUTH_COOKIE_NAME in allowed.cookies
+    finally:
+        app.dependency_overrides.pop(get_db, None)

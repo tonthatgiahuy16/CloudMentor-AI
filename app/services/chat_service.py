@@ -105,6 +105,7 @@ class ChatService:
 
         logger.info("Question received")
         query_vector = self.embedder.embed_query(normalized_question)
+        effective_dates = {}
         if self.document_repo is None:
             results = self.retriever.search(
                 query_vector,
@@ -118,8 +119,8 @@ class ChatService:
                 if as_of is not None
                 else get_current_business_date()
             )
-            allowed_document_ids = (
-                self.document_repo.list_applicable_document_ids(
+            effective_dates = (
+                self.document_repo.applicable_document_dates(
                     subject_id=subject_id,
                     as_of=target_as_of,
                 )
@@ -127,7 +128,7 @@ class ChatService:
             results = self.retriever.search(
                 query_vector,
                 subject_id=subject_id,
-                allowed_document_ids=allowed_document_ids,
+                allowed_document_ids=list(effective_dates),
             )
 
         if not results:
@@ -190,6 +191,7 @@ class ChatService:
                 {
                     "chunk_id": item["chunk_id"],
                     "document_id": document_id,
+                    "effective_date": effective_dates.get(document_id),
                     "chunk_index": metadata.get("chunk_index"),
                     "source": metadata.get("source"),
                     **source_location,

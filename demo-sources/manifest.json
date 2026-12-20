@@ -1,5 +1,6 @@
 {
   "subject": "Data Engineering Fundamentals",
+  "effective_from": "2026-01-01",
   "documents": [
     {"filename": "01-data-pipelines.txt", "chapter": 1},
     {"filename": "02-data-quality-lineage.txt", "chapter": 2},

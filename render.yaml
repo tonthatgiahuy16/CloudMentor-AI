@@ -37,6 +37,17 @@ services:
         value: "true"
       - key: CHAT_RATE_LIMIT_PER_MINUTE
         value: "12"
+      - key: AUTH_RATE_LIMIT_PER_MINUTE
+        value: "10"
+      # Supply verified proxy addresses for this deployment.
+      - key: FORWARDED_ALLOW_IPS
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: AUTH_COOKIE_SECURE
+        value: "true"
+      - key: AUTH_COOKIE_SAMESITE
+        value: "none"
       - key: DEMO_SEED_TOKEN
         sync: false
       # Set to the final HTTPS origin of the Render Static Site before release.

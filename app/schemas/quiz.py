@@ -169,15 +169,21 @@ class AttemptResult(BaseModel):
     quiz_id: str
     employee_id: str
     status: Literal["GRADED"]
-    score: float
+    score: Annotated[float, Field(ge=0, le=1)]
     correct_count: int
     total_questions: int
     graded_at: datetime | None = None
     answers: list[AttemptAnswerResult]
 
 
+class EmployeeAttemptHistoryItem(AttemptResult):
+    quiz_title: str
+    subject_id: str
+    subject_name: str
+
+
 class QuizOverview(BaseModel):
     quiz_id: str
     attempt_count: int
     graded_attempt_count: int
-    average_score: float | None
+    average_score: Annotated[float, Field(ge=0, le=1)] | None

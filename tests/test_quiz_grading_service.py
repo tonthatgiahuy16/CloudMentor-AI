@@ -515,3 +515,68 @@ def test_list_attempt_results_rejects_missing_quiz(services):
         match="Quiz not found",
     ):
         grading_service.list_attempt_results("missing-quiz")
+
+
+def test_list_employee_attempt_results_isolates_by_employee_and_graded_only(
+    services,
+    quiz_subject,
+):
+    authoring_service, grading_service = services
+    quiz, first, second = publish_quiz_with_questions(
+        authoring_service,
+        quiz_subject.subject_id,
+    )
+
+    alice_graded = grading_service.start_attempt(
+        quiz_id=quiz["quiz_id"],
+        employee_id="alice",
+    )
+    grading_service.submit_attempt(
+        attempt_id=alice_graded["attempt_id"],
+        answers=[
+            {
+                "question_id": first["question_id"],
+                "option_id": correct_option(first),
+            },
+            {
+                "question_id": second["question_id"],
+                "option_id": wrong_option(second),
+            },
+        ],
+    )
+
+    # In-progress attempt for Alice must not appear in graded history.
+    grading_service.start_attempt(
+        quiz_id=quiz["quiz_id"],
+        employee_id="alice",
+    )
+
+    # Graded attempt for Bob must not leak into Alice's history.
+    bob_graded = grading_service.start_attempt(
+        quiz_id=quiz["quiz_id"],
+        employee_id="bob",
+    )
+    grading_service.submit_attempt(
+        attempt_id=bob_graded["attempt_id"],
+        answers=[
+            {
+                "question_id": first["question_id"],
+                "option_id": correct_option(first),
+            },
+            {
+                "question_id": second["question_id"],
+                "option_id": correct_option(second),
+            },
+        ],
+    )
+
+    alice_history = grading_service.list_employee_attempt_results("alice")
+    assert len(alice_history) == 1
+    assert alice_history[0]["attempt_id"] == alice_graded["attempt_id"]
+    assert alice_history[0]["employee_id"] == "alice"
+    assert alice_history[0]["quiz_title"] == "Cloud Security"
+    assert alice_history[0]["subject_id"] == quiz_subject.subject_id
+    assert alice_history[0]["subject_name"] == quiz_subject.name
+    assert alice_history[0]["score"] == 0.5
+
+    assert grading_service.list_employee_attempt_results("charlie") == []
