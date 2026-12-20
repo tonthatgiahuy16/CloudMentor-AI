@@ -25,25 +25,33 @@ employee id) and returns a short-lived HS256 bearer token. Set
 `JWT_SECRET` to a long random value; without it, development falls back
 to a process-local secret that changes on restart.
 
+Browsers use `POST /auth/login` with credentials included. The response
+sets an HttpOnly cookie. Restore identity with `GET /auth/me` and clear
+the cookie with `POST /auth/logout`. Login and cookie mutations require
+`X-Requested-With: XMLHttpRequest` and a trusted origin when supplied.
+Set `AUTH_COOKIE_SAMESITE` to lax, strict or none. The last choice requires
+`AUTH_COOKIE_SECURE=true`. See [Render checks](RENDER_PUBLIC_DEMO.md).
+
 ## Route policy
 
-Public routes: `/`, `/healthz`, `/readyz`, `/auth/token`,
-`/internal/demo-seed`.
+| Access | Routes and operations |
+| --- | --- |
+| No existing user session required | `/`, `/healthz`, `/readyz`, `/auth/login`, `/auth/logout`, `/auth/token`. Login and token issuance validate credentials. |
+| Separate operator credential | `POST /internal/demo-seed` requires demo mode and a matching `X-Demo-Seed-Token`. |
+| Signed-in users | `GET /auth/me`, active subject listing, `GET /chat/scope`, `POST /chat/`, published quiz listing/detail, starting an attempt, reading or submitting one's own attempt and `GET /quizzes/my-attempts`. |
+| Admin | Document listing, detail and mutations, upload, subject management, quiz authoring and publication, quiz overview and per-quiz attempt listing, and pipeline metrics. |
 
-Authenticated routes: subject listing, chat, quiz listing/detail,
-starting an attempt, and reading or submitting the caller's own attempt.
-
-Admin routes: document and upload mutations, subject trash, quiz
-authoring and publication, quiz overview and attempt listing, and
-pipeline metrics.
+The [demo restrictions](RENDER_PUBLIC_DEMO.md) also apply to authenticated
+users. Login and token issuance share `AUTH_RATE_LIMIT_PER_MINUTE` (default
+10). Chat uses `CHAT_RATE_LIMIT_PER_MINUTE` (default 12). Both use the
+client address resolved by Uvicorn and keep state per process.
 
 Attempt access rules:
 
 - An employee may read and submit only their own attempt.
 - An administrator may read any attempt for training analytics, but may
   not submit on behalf of an employee.
-- A missing attempt and a foreign attempt both return `404`, so attempt
-  IDs cannot be enumerated.
+- An employee receives `404` for both missing and foreign attempts.
 - The attempt owner comes from the token, not the request body.
 
 Answer-key policy:
@@ -88,8 +96,8 @@ python -m evaluation.run_threshold_calibration `
   --output evaluation/threshold_calibration.json
 ```
 
-The report sweeps minimum similarity, shows answerable hit rate and false
-answers on unanswerable cases, and recommends a cutoff while keeping the
+The report sweeps minimum similarity, shows answerable hit rate and how
+often unanswerable cases retrieve context, and recommends a cutoff while keeping the
 answerable hit rate at or above `--min-hit-rate` (default `0.9`).
 
 Changing the collection from L2 to cosine cannot be done in place. Stop
