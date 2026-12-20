@@ -83,6 +83,25 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(
     os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 )
 
+AUTH_COOKIE_NAME = os.getenv(
+    "AUTH_COOKIE_NAME",
+    "cloudmentor_access_token",
+)
+
+AUTH_COOKIE_SECURE = (
+    os.getenv("AUTH_COOKIE_SECURE", "false").strip().lower()
+    == "true"
+)
+
+AUTH_COOKIE_SAMESITE = os.getenv(
+    "AUTH_COOKIE_SAMESITE",
+    "lax",
+).strip().lower()
+if AUTH_COOKIE_SAMESITE not in {"lax", "strict", "none"}:
+    raise ValueError("AUTH_COOKIE_SAMESITE must be lax, strict or none")
+if AUTH_COOKIE_SAMESITE == "none" and not AUTH_COOKIE_SECURE:
+    raise ValueError("AUTH_COOKIE_SAMESITE=none requires AUTH_COOKIE_SECURE=true")
+
 # ==========================
 # Observability
 # ==========================
@@ -109,6 +128,10 @@ CORS_ALLOWED_ORIGINS = tuple(
 
 CHAT_RATE_LIMIT_PER_MINUTE = int(
     os.getenv("CHAT_RATE_LIMIT_PER_MINUTE", "12")
+)
+
+AUTH_RATE_LIMIT_PER_MINUTE = int(
+    os.getenv("AUTH_RATE_LIMIT_PER_MINUTE", "10")
 )
 
 APP_TIMEZONE = os.getenv("APP_TIMEZONE", "Asia/Ho_Chi_Minh")

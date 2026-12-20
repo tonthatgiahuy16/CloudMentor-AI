@@ -1,3 +1,4 @@
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -75,3 +76,63 @@ def test_readiness_reports_dependency_failures(monkeypatch):
     assert response.json() == {
         "detail": "Dependencies are not ready",
     }
+
+
+def test_rate_limiter_bounds_key_storage():
+    limiter = SlidingWindowRateLimiter(
+        limit=5,
+        window_seconds=60,
+        max_keys=3,
+        cleanup_interval_seconds=0,
+    )
+
+    for idx in range(5):
+        assert limiter.allow(f"198.51.100.{idx}") is True
+
+    assert len(limiter._requests) <= 3
+
+
+@pytest.mark.parametrize(
+    "trusted, expected",
+    [
+        ("127.0.0.1", "10.0.0.99"),
+        ("10.0.0.99", "10.0.0.2"),
+        ("10.0.0.99,10.0.0.2", "198.51.100.7"),
+    ],
+)
+def test_rate_limit_uses_uvicorn_proxy_boundary(trusted, expected):
+    from fastapi import Request
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+    from app.core.rate_limit import get_client_ip
+
+    app = FastAPI()
+
+    @app.get("/")
+    def client_ip(request: Request):
+        return get_client_ip(request)
+
+    client = TestClient(
+        ProxyHeadersMiddleware(app, trusted_hosts=trusted),
+        client=("10.0.0.99", 12345),
+    )
+    response = client.get(
+        "/", headers={"X-Forwarded-For": "192.0.2.1, 198.51.100.7, 10.0.0.2"}
+    )
+    assert response.json() == expected
+
+
+@pytest.mark.parametrize(
+    "same_site, secure, valid",
+    [("none", "false", False), ("invalid", "true", False),
+     ("none", "true", True), ("lax", "false", True)],
+)
+def test_cookie_config_at_startup(monkeypatch, same_site, secure, valid):
+    import runpy
+
+    monkeypatch.setenv("AUTH_COOKIE_SAMESITE", same_site)
+    monkeypatch.setenv("AUTH_COOKIE_SECURE", secure)
+    if valid:
+        assert runpy.run_path(config.__file__)["AUTH_COOKIE_SAMESITE"] == same_site
+    else:
+        with pytest.raises(ValueError, match="AUTH_COOKIE_SAMESITE"):
+            runpy.run_path(config.__file__)
