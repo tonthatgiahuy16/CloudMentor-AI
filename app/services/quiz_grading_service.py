@@ -173,7 +173,14 @@ class QuizGradingService:
 
         return self._serialize_result(
             attempt,
-            graded_answers,
+            self._enrich_graded_answers(
+                graded_answers,
+                questions_by_id={
+                    question.question_id: question
+                    for question in questions
+                },
+                correct_options=correct_options,
+            ),
         )
 
     def get_result(
@@ -214,7 +221,10 @@ class QuizGradingService:
 
         return self._serialize_result(
             attempt,
-            graded_answers,
+            self._enrich_graded_answers(
+                graded_answers,
+                correct_options=correct_options,
+            ),
         )
 
     def get_overview(
@@ -363,11 +373,124 @@ class QuizGradingService:
             results.append(
                 self._serialize_result(
                     attempt,
-                    graded_answers,
+                    self._enrich_graded_answers(
+                        graded_answers,
+                        correct_options=correct_options,
+                    ),
                 )
             )
 
         return results
+
+    def _enrich_graded_answers(
+        self,
+        graded_answers: list[dict[str, Any]],
+        *,
+        questions_by_id: dict[str, Any] | None = None,
+        correct_options: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        if not graded_answers:
+            return []
+
+        question_ids = sorted(
+            {answer["question_id"] for answer in graded_answers}
+        )
+        if questions_by_id is None:
+            get_questions_by_ids = getattr(
+                self.quiz_repo,
+                "get_questions_by_ids",
+                None,
+            )
+            questions_by_id = (
+                get_questions_by_ids(question_ids)
+                if callable(get_questions_by_ids)
+                else {}
+            )
+
+        selected_option_ids = sorted(
+            {
+                answer["selected_option_id"]
+                for answer in graded_answers
+                if answer.get("selected_option_id")
+            }
+        )
+        get_options_by_ids = getattr(
+            self.quiz_repo,
+            "get_options_by_ids",
+            None,
+        )
+        selected_options = (
+            get_options_by_ids(selected_option_ids)
+            if callable(get_options_by_ids)
+            else {}
+        )
+
+        document_ids = sorted(
+            {
+                question.source_document_id
+                for question in questions_by_id.values()
+                if getattr(question, "source_document_id", None)
+            }
+        )
+        get_document_filenames = getattr(
+            self.quiz_repo,
+            "get_document_filenames",
+            None,
+        )
+        document_filenames = (
+            get_document_filenames(document_ids)
+            if callable(get_document_filenames)
+            else {}
+        )
+
+        enriched: list[dict[str, Any]] = []
+        for answer in graded_answers:
+            question = questions_by_id.get(answer["question_id"])
+            selected_opt = selected_options.get(
+                answer.get("selected_option_id")
+            )
+            correct_opt = (
+                correct_options.get(answer["question_id"])
+                if correct_options
+                else None
+            )
+            source_doc_id = (
+                getattr(question, "source_document_id", None)
+                if question is not None
+                else None
+            )
+            enriched.append(
+                {
+                    **answer,
+                    "question_prompt": (
+                        getattr(question, "prompt", None)
+                        if question is not None
+                        else None
+                    ),
+                    "selected_option_text": (
+                        getattr(selected_opt, "text", None)
+                        if selected_opt is not None
+                        else None
+                    ),
+                    "correct_option_text": (
+                        getattr(correct_opt, "text", None)
+                        if correct_opt is not None
+                        else None
+                    ),
+                    "source_document_id": source_doc_id,
+                    "source_document_filename": (
+                        document_filenames.get(source_doc_id)
+                        if source_doc_id
+                        else None
+                    ),
+                    "source_document_version": (
+                        getattr(question, "source_document_version", None)
+                        if question is not None
+                        else None
+                    ),
+                }
+            )
+        return enriched
 
     @staticmethod
     def _serialize_result(

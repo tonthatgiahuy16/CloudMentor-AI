@@ -136,3 +136,28 @@ def test_cookie_config_at_startup(monkeypatch, same_site, secure, valid):
     else:
         with pytest.raises(ValueError, match="AUTH_COOKIE_SAMESITE"):
             runpy.run_path(config.__file__)
+
+
+@pytest.mark.parametrize(
+    "override, value, message",
+    [
+        ("JWT_SECRET", "short", "JWT_SECRET"),
+        ("AUTH_COOKIE_SECURE", "false", "AUTH_COOKIE_SECURE"),
+        ("CORS_ALLOWED_ORIGINS", "*", "CORS_ALLOWED_ORIGINS"),
+        ("CORS_ALLOWED_ORIGINS", "http://example.com", "CORS_ALLOWED_ORIGINS"),
+    ],
+)
+def test_public_demo_rejects_unsafe_session_configuration(
+    monkeypatch, override, value, message,
+):
+    import runpy
+
+    monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.setenv("JWT_SECRET", "test-only-jwt-secret-at-least-32-bytes")
+    monkeypatch.setenv("AUTH_COOKIE_SECURE", "true")
+    monkeypatch.setenv("AUTH_COOKIE_SAMESITE", "none")
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "https://example.com")
+    monkeypatch.setenv(override, value)
+
+    with pytest.raises(ValueError, match=message):
+        runpy.run_path(config.__file__)

@@ -54,6 +54,7 @@ python_files = [
   "test_quiz_schemas.py",
   "test_quiz_repository.py",
   "test_quiz_authoring_service.py",
+  "test_quiz_source_migration.py",
   "test_quiz_grading_service.py",
   "test_quiz_api.py",
   "test_policy_version_service.py",

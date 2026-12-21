@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+from urllib.parse import urlsplit
 from dotenv import load_dotenv
 # ==========================
 # Project
@@ -125,6 +126,26 @@ CORS_ALLOWED_ORIGINS = tuple(
     ).split(",")
     if origin.strip()
 )
+
+if DEMO_MODE:
+    if len(JWT_SECRET.encode("utf-8")) < 32:
+        raise ValueError("JWT_SECRET must contain at least 32 bytes in demo mode")
+    if not AUTH_COOKIE_SECURE:
+        raise ValueError("AUTH_COOKIE_SECURE must be true in demo mode")
+    if not CORS_ALLOWED_ORIGINS:
+        raise ValueError("CORS_ALLOWED_ORIGINS must contain an HTTPS origin in demo mode")
+    for origin in CORS_ALLOWED_ORIGINS:
+        parsed = urlsplit(origin)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("CORS_ALLOWED_ORIGINS must list exact HTTPS origins in demo mode")
 
 CHAT_RATE_LIMIT_PER_MINUTE = int(
     os.getenv("CHAT_RATE_LIMIT_PER_MINUTE", "12")

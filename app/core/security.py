@@ -6,6 +6,8 @@ stored, logged, or returned by the API.
 """
 
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
 import secrets
 from typing import Any
 
@@ -39,6 +41,15 @@ def _jwt_secret() -> str:
     return config.JWT_SECRET or _ephemeral_secret
 
 
+def credential_fingerprint(password_hash: str) -> str:
+    """Bind a token to the current password hash without exposing the hash."""
+    return hmac.new(
+        _jwt_secret().encode("utf-8"),
+        password_hash.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
 def hash_password(password: str) -> str:
     if not password:
         raise ValueError("password must not be empty")
@@ -64,6 +75,7 @@ def create_access_token(
     *,
     employee_id: str,
     role: str,
+    password_hash: str,
     expires_minutes: int | None = None,
 ) -> str:
     if role not in ALLOWED_ROLES:
@@ -80,6 +92,7 @@ def create_access_token(
         "sub": employee_id,
         "role": role,
         "type": TOKEN_TYPE,
+        "cv": credential_fingerprint(password_hash),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=ttl)).timestamp()),
     }
@@ -100,7 +113,7 @@ def decode_access_token(token: str) -> dict[str, Any]:
             token,
             _jwt_secret(),
             algorithms=[config.JWT_ALGORITHM],
-            options={"require": ["exp", "sub", "role", "type"]},
+            options={"require": ["exp", "sub", "role", "type", "cv"]},
         )
     except jwt.ExpiredSignatureError as exc:
         raise TokenError("token expired") from exc
@@ -117,5 +130,9 @@ def decode_access_token(token: str) -> dict[str, Any]:
     employee_id = payload.get("sub")
     if not isinstance(employee_id, str) or not employee_id:
         raise TokenError("invalid subject claim")
+
+    credential_version = payload.get("cv")
+    if not isinstance(credential_version, str) or len(credential_version) != 64:
+        raise TokenError("invalid credential version")
 
     return payload

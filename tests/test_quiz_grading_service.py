@@ -10,10 +10,12 @@ from app.services.quiz_grading_service import (
 
 
 @pytest.fixture
-def services(quiz_db_session):
+def services(quiz_db_session, quiz_document):
     repository = QuizRepository(quiz_db_session)
+    authoring = QuizAuthoringService(repository)
+    authoring._default_test_doc_id = quiz_document.document_id
     return (
-        QuizAuthoringService(repository),
+        authoring,
         QuizGradingService(repository),
     )
 
@@ -37,6 +39,12 @@ def add_question(
                 "is_correct": not correct_first,
             },
         ],
+        source_document_id=getattr(
+            authoring_service,
+            "_default_test_doc_id",
+            None,
+        ),
+        source_document_version=None,
     )
 
 

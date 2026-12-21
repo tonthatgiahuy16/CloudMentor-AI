@@ -178,12 +178,15 @@ class ChatService:
                 source_location_label,
             ) = parsed_location
 
+            raw_content = item.get("document") or ""
+            excerpt = raw_content.strip() or None
+
             contexts.append(
                 "\n".join(
                     [
                         f"Source: {metadata.get('source')}",
                         source_location_label,
-                        f"Content: {item.get('document', '')}",
+                        f"Content: {raw_content}",
                     ]
                 )
             )
@@ -196,6 +199,7 @@ class ChatService:
                     "source": metadata.get("source"),
                     **source_location,
                     "distance": round(item["distance"], 3),
+                    "excerpt": excerpt,
                 }
             )
 

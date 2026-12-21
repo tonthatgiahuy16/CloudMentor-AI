@@ -114,11 +114,12 @@ def test_questions_and_options_keep_input_order(
         subject_id=subject.subject_id,
         title="Cloud Security",
     )
+    doc_id = str(uuid4())
     question = repository.add_question(
         quiz_id=quiz.quiz_id,
         prompt="IAM là gì?",
         position=0,
-        source_document_id="document-1",
+        source_document_id=doc_id,
         source_document_version="2",
     )
     repository.add_option(
