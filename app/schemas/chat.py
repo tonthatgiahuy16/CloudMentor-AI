@@ -62,6 +62,7 @@ class SourceResponse(BaseModel):
     line_range: tuple[int, int] | None = None
     paragraph_range: tuple[int, int] | None = None
     distance: float
+    excerpt: str | None = None
 
     @model_validator(mode="after")
     def source_location_must_be_valid(

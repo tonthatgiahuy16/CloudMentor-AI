@@ -90,6 +90,7 @@ def test_chat_returns_answer_and_sources():
                     "line_range": None,
                     "paragraph_range": None,
                     "distance": 0.123,
+                    "excerpt": None,
                 }
             ],
         }

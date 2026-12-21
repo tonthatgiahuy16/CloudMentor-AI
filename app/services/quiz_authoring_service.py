@@ -57,25 +57,34 @@ class QuizAuthoringService:
                 "A question must have exactly one correct option"
             )
 
-        position = self.quiz_repo.count_questions(quiz_id)
+        normalized_source_doc_id = (
+            source_document_id.strip()
+            if isinstance(source_document_id, str)
+            else None
+        ) or None
+        canonical_source_version = None
+        if normalized_source_doc_id is not None:
+            document = self.quiz_repo.get_document(
+                normalized_source_doc_id
+            )
+            self._validate_source_document(
+                document=document,
+                subject_id=quiz.subject_id,
+            )
+            canonical_source_version = self._source_version(document)
+        if (
+            source_document_version is not None
+            and source_document_version != canonical_source_version
+        ):
+            raise RuntimeError("Source version does not match the document")
 
-        question = self.quiz_repo.add_question(
+        question, created_options = self.quiz_repo.add_question_with_options(
             quiz_id=quiz_id,
             prompt=prompt,
-            position=position,
-            source_document_id=source_document_id,
-            source_document_version=source_document_version,
+            source_document_id=normalized_source_doc_id,
+            source_document_version=canonical_source_version,
+            options=options,
         )
-
-        created_options = [
-            self.quiz_repo.add_option(
-                question_id=question.question_id,
-                text=option["text"],
-                position=index,
-                is_correct=bool(option.get("is_correct")),
-            )
-            for index, option in enumerate(options)
-        ]
 
         return {
             "question_id": question.question_id,
@@ -98,7 +107,12 @@ class QuizAuthoringService:
         }
 
     def publish_quiz(self, quiz_id: str) -> dict[str, Any]:
-        quiz = self.quiz_repo.get_quiz(quiz_id)
+        with self.quiz_repo.locked_quiz(quiz_id) as quiz:
+            return self._publish_locked_quiz(quiz_id, quiz)
+
+    def _publish_locked_quiz(
+        self, quiz_id: str, quiz: Any
+    ) -> dict[str, Any]:
 
         if quiz is None:
             raise RuntimeError("Quiz not found")
@@ -136,6 +150,18 @@ class QuizAuthoringService:
             )
         )
 
+        source_doc_ids = sorted(
+            {
+                question.source_document_id.strip()
+                for question in questions
+                if question.source_document_id
+                and question.source_document_id.strip()
+            }
+        )
+        documents_by_id = self.quiz_repo.get_documents_by_ids(
+            source_doc_ids
+        )
+
         for question in questions:
             if len(options_by_question.get(
                 question.question_id,
@@ -150,6 +176,28 @@ class QuizAuthoringService:
                     "Every question must have an approved answer key"
                 )
 
+            if not (
+                question.source_document_id
+                and question.source_document_id.strip()
+            ):
+                raise RuntimeError(
+                    "Every question must reference a source policy document"
+                )
+
+            document = documents_by_id.get(
+                question.source_document_id.strip()
+            )
+            self._validate_source_document(
+                document=document,
+                subject_id=quiz.subject_id,
+            )
+            if question.source_document_version != self._source_version(
+                document
+            ):
+                raise RuntimeError(
+                    "Source version does not match the document"
+                )
+
         published_quiz = self.quiz_repo.publish_quiz(quiz_id)
 
         return {
@@ -157,6 +205,29 @@ class QuizAuthoringService:
             "status": "PUBLISHED",
             "question_count": len(questions),
         }
+
+    @staticmethod
+    def _source_version(document: Any) -> str | None:
+        return document.document_id if document is not None else None
+
+    @staticmethod
+    def _validate_source_document(
+        *,
+        document: Any,
+        subject_id: str,
+    ) -> None:
+        if document is None:
+            raise RuntimeError(
+                "Source policy document not found"
+            )
+        if document.status != "INDEXED":
+            raise RuntimeError(
+                "Source policy document must be indexed"
+            )
+        if document.subject_id != subject_id:
+            raise RuntimeError(
+                "Source policy document must belong to the quiz category"
+            )
 
     def list_published_quizzes(
         self,

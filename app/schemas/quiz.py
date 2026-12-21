@@ -162,6 +162,12 @@ class AttemptAnswerResult(BaseModel):
     selected_option_id: str | None = None
     correct_option_id: str
     is_correct: bool
+    question_prompt: str | None = None
+    selected_option_text: str | None = None
+    correct_option_text: str | None = None
+    source_document_id: str | None = None
+    source_document_filename: str | None = None
+    source_document_version: str | None = None
 
 
 class AttemptResult(BaseModel):

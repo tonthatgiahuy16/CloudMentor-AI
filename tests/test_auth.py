@@ -39,6 +39,7 @@ def test_access_token_round_trip_contains_role_and_subject():
     token = create_access_token(
         employee_id="alice",
         role="employee",
+        password_hash="test-password-hash",
     )
 
     payload = decode_access_token(token)
@@ -53,6 +54,7 @@ def test_expired_token_is_rejected():
     token = create_access_token(
         employee_id="alice",
         role="employee",
+        password_hash="test-password-hash",
         expires_minutes=-1,
     )
 
@@ -66,6 +68,7 @@ def test_token_signed_with_wrong_secret_is_rejected():
             "sub": "alice",
             "role": "admin",
             "type": "access",
+            "cv": "0" * 64,
             "iat": int(datetime.now(timezone.utc).timestamp()),
             "exp": int(
                 (
@@ -88,6 +91,7 @@ def test_token_with_unsupported_role_is_rejected():
             "sub": "alice",
             "role": "superuser",
             "type": "access",
+            "cv": "0" * 64,
             "iat": int(datetime.now(timezone.utc).timestamp()),
             "exp": int(
                 (
@@ -152,11 +156,12 @@ def test_missing_token_returns_401(quiz_db_session):
 
 
 def test_valid_token_returns_current_user(quiz_db_session):
-    _create_user(quiz_db_session)
+    user = _create_user(quiz_db_session)
     client = _client_with_db(quiz_db_session)
     token = create_access_token(
         employee_id="alice",
         role="employee",
+        password_hash=user.password_hash,
     )
 
     response = client.get(
@@ -174,11 +179,12 @@ def test_valid_token_returns_current_user(quiz_db_session):
 def test_inactive_user_cannot_use_an_existing_token(
     quiz_db_session,
 ):
-    _create_user(quiz_db_session, is_active=False)
+    user = _create_user(quiz_db_session, is_active=False)
     client = _client_with_db(quiz_db_session)
     token = create_access_token(
         employee_id="alice",
         role="employee",
+        password_hash=user.password_hash,
     )
 
     response = client.get(
@@ -190,11 +196,12 @@ def test_inactive_user_cannot_use_an_existing_token(
 
 
 def test_employee_is_forbidden_from_admin_route(quiz_db_session):
-    _create_user(quiz_db_session)
+    user = _create_user(quiz_db_session)
     client = _client_with_db(quiz_db_session)
     token = create_access_token(
         employee_id="alice",
         role="employee",
+        password_hash=user.password_hash,
     )
 
     response = client.get(
@@ -206,7 +213,7 @@ def test_employee_is_forbidden_from_admin_route(quiz_db_session):
 
 
 def test_admin_can_use_admin_route(quiz_db_session):
-    _create_user(
+    user = _create_user(
         quiz_db_session,
         employee_id="root",
         role="admin",
@@ -215,6 +222,7 @@ def test_admin_can_use_admin_route(quiz_db_session):
     token = create_access_token(
         employee_id="root",
         role="admin",
+        password_hash=user.password_hash,
     )
 
     response = client.get(
@@ -303,6 +311,38 @@ def test_login_sets_httponly_cookie_and_logout_clears_it(quiz_db_session):
     assert client.get("/auth/me").status_code == 401
 
 
+def test_password_change_invalidates_existing_browser_session(quiz_db_session):
+    user = _create_user(quiz_db_session)
+    client = _client_with_db(quiz_db_session)
+
+    login = client.post(
+        "/auth/login",
+        data={"username": "alice", "password": "correct horse battery"},
+    )
+    assert login.status_code == 200
+    assert client.get("/auth/me").status_code == 200
+    bearer = client.post(
+        "/auth/token",
+        data={"username": "alice", "password": "correct horse battery"},
+    ).json()["access_token"]
+
+    UserRepository(quiz_db_session).update_password(
+        user=user,
+        password_hash=hash_password("new correct horse battery"),
+    )
+
+    assert client.get("/auth/me").status_code == 401
+    assert client.get(
+        "/auth/me", headers={"Authorization": f"Bearer {bearer}"},
+    ).status_code == 401
+    new_login = client.post(
+        "/auth/login",
+        data={"username": "alice", "password": "new correct horse battery"},
+    )
+    assert new_login.status_code == 200
+    assert client.get("/auth/me").status_code == 200
+
+
 def test_token_endpoint_enforces_auth_rate_limit(quiz_db_session, monkeypatch):
     from app.core.rate_limit import SlidingWindowRateLimiter
 
@@ -373,19 +413,23 @@ def test_token_endpoint_does_not_set_browser_cookie(quiz_db_session):
 
 
 def test_bearer_token_takes_precedence_over_existing_cookie(quiz_db_session):
-    _create_user(quiz_db_session, employee_id="alice", role="employee")
-    _create_user(quiz_db_session, employee_id="bob", role="employee")
+    alice = _create_user(quiz_db_session, employee_id="alice", role="employee")
+    bob = _create_user(quiz_db_session, employee_id="bob", role="employee")
     client = _client_with_db(quiz_db_session)
     client.cookies.set(
         config.AUTH_COOKIE_NAME,
-        create_access_token(employee_id="alice", role="employee"),
+        create_access_token(
+            employee_id="alice", role="employee", password_hash=alice.password_hash,
+        ),
     )
 
     response = client.get(
         "/me",
         headers={
             "Authorization": "Bearer "
-            + create_access_token(employee_id="bob", role="employee")
+            + create_access_token(
+                employee_id="bob", role="employee", password_hash=bob.password_hash,
+            )
         },
     )
 

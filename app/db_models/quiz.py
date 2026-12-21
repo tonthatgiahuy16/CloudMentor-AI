@@ -94,15 +94,19 @@ class QuizQuestion(Base):
         nullable=False,
     )
 
-    # Source references stay nullable and unconstrained by a foreign key so
-    # this module is independent of the policy-version work. MVP 1 will fill
-    # these once document/version identity is confirmed.
     source_document_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("documents.document_id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+
+    source_document_version: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True,
     )
 
-    source_document_version: Mapped[str | None] = mapped_column(
+    source_document_label_legacy: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True,
     )

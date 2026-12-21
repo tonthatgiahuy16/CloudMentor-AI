@@ -1,6 +1,9 @@
+from contextlib import contextmanager
+
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.db_models.document import Document
 from app.db_models.quiz import (
     Quiz,
     QuizAttempt,
@@ -40,6 +43,19 @@ class QuizRepository:
             .filter(Quiz.quiz_id == quiz_id)
             .first()
         )
+
+    @contextmanager
+    def locked_quiz(self, quiz_id: str):
+        try:
+            quiz = (
+                self.db.query(Quiz)
+                .filter(Quiz.quiz_id == quiz_id)
+                .with_for_update()
+                .first()
+            )
+            yield quiz
+        finally:
+            self.db.rollback()
 
     def list_quizzes_by_subject(
         self,
@@ -85,6 +101,53 @@ class QuizRepository:
     # ------------------------------------------------------------------
     # Questions and options
     # ------------------------------------------------------------------
+    def add_question_with_options(
+        self,
+        *,
+        quiz_id: str,
+        prompt: str,
+        source_document_id: str | None,
+        source_document_version: str | None,
+        options: list[dict],
+    ) -> tuple[QuizQuestion, list[QuizOption]]:
+        try:
+            quiz = (
+                self.db.query(Quiz)
+                .filter(Quiz.quiz_id == quiz_id)
+                .with_for_update()
+                .first()
+            )
+            if quiz is None:
+                raise RuntimeError("Quiz not found")
+            if quiz.status != "DRAFT":
+                raise RuntimeError("Only draft quizzes can be edited")
+
+            question = QuizQuestion(
+                quiz_id=quiz_id,
+                prompt=prompt,
+                position=self.count_questions(quiz_id),
+                source_document_id=source_document_id,
+                source_document_version=source_document_version,
+            )
+            self.db.add(question)
+            self.db.flush()
+
+            created_options = []
+            for position, option in enumerate(options):
+                created_option = QuizOption(
+                    question_id=question.question_id,
+                    text=option["text"],
+                    position=position,
+                    is_correct=bool(option.get("is_correct")),
+                )
+                self.db.add(created_option)
+                created_options.append(created_option)
+            self.db.commit()
+            return question, created_options
+        except Exception:
+            self.db.rollback()
+            raise
+
     def add_question(
         self,
         *,
@@ -208,6 +271,84 @@ class QuizRepository:
         self.db.commit()
         self.db.refresh(attempt)
         return attempt
+
+    def get_questions_by_ids(
+        self,
+        question_ids: list[str],
+    ) -> dict[str, QuizQuestion]:
+        if not question_ids:
+            return {}
+
+        questions = (
+            self.db.query(QuizQuestion)
+            .filter(QuizQuestion.question_id.in_(question_ids))
+            .all()
+        )
+        return {
+            question.question_id: question
+            for question in questions
+        }
+
+    def get_options_by_ids(
+        self,
+        option_ids: list[str],
+    ) -> dict[str, QuizOption]:
+        if not option_ids:
+            return {}
+
+        options = (
+            self.db.query(QuizOption)
+            .filter(QuizOption.option_id.in_(option_ids))
+            .all()
+        )
+        return {
+            option.option_id: option
+            for option in options
+        }
+
+    def get_document(
+        self,
+        document_id: str,
+    ) -> Document | None:
+        return (
+            self.db.query(Document)
+            .filter(Document.document_id == document_id)
+            .first()
+        )
+
+    def get_documents_by_ids(
+        self,
+        document_ids: list[str],
+    ) -> dict[str, Document]:
+        if not document_ids:
+            return {}
+
+        documents = (
+            self.db.query(Document)
+            .filter(Document.document_id.in_(document_ids))
+            .all()
+        )
+        return {
+            document.document_id: document
+            for document in documents
+        }
+
+    def get_document_filenames(
+        self,
+        document_ids: list[str],
+    ) -> dict[str, str]:
+        if not document_ids:
+            return {}
+
+        rows = (
+            self.db.query(Document.document_id, Document.filename)
+            .filter(Document.document_id.in_(document_ids))
+            .all()
+        )
+        return {
+            document_id: filename
+            for document_id, filename in rows
+        }
 
     def get_attempt(
         self,
@@ -345,3 +486,81 @@ class QuizRepository:
 
         self.db.refresh(attempt)
         return attempt
+
+    def get_questions_by_ids(
+        self,
+        question_ids: list[str],
+    ) -> dict[str, QuizQuestion]:
+        if not question_ids:
+            return {}
+
+        questions = (
+            self.db.query(QuizQuestion)
+            .filter(QuizQuestion.question_id.in_(question_ids))
+            .all()
+        )
+        return {
+            question.question_id: question
+            for question in questions
+        }
+
+    def get_options_by_ids(
+        self,
+        option_ids: list[str],
+    ) -> dict[str, QuizOption]:
+        if not option_ids:
+            return {}
+
+        options = (
+            self.db.query(QuizOption)
+            .filter(QuizOption.option_id.in_(option_ids))
+            .all()
+        )
+        return {
+            option.option_id: option
+            for option in options
+        }
+
+    def get_document(
+        self,
+        document_id: str,
+    ) -> Document | None:
+        return (
+            self.db.query(Document)
+            .filter(Document.document_id == document_id)
+            .first()
+        )
+
+    def get_documents_by_ids(
+        self,
+        document_ids: list[str],
+    ) -> dict[str, Document]:
+        if not document_ids:
+            return {}
+
+        documents = (
+            self.db.query(Document)
+            .filter(Document.document_id.in_(document_ids))
+            .all()
+        )
+        return {
+            document.document_id: document
+            for document in documents
+        }
+
+    def get_document_filenames(
+        self,
+        document_ids: list[str],
+    ) -> dict[str, str]:
+        if not document_ids:
+            return {}
+
+        rows = (
+            self.db.query(Document.document_id, Document.filename)
+            .filter(Document.document_id.in_(document_ids))
+            .all()
+        )
+        return {
+            document_id: filename
+            for document_id, filename in rows
+        }

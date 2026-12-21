@@ -57,6 +57,7 @@ def test_chat_service_orchestrates_dependencies_and_sources():
     assert result["question"] == "What is cloud computing?"
     assert result["sources"][0]["distance"] == 0.123
     assert result["sources"][0]["page"] == 4
+    assert result["sources"][0]["excerpt"] == "Cloud computing provides on-demand resources."
     assert retriever.subject_ids == ["subject-1"]
 
 def test_chat_service_rejects_blank_question():
@@ -223,6 +224,7 @@ def test_chat_service_returns_format_aware_source_locations():
             "line_range": (3, 7),
             "paragraph_range": None,
             "distance": 0.1,
+            "excerpt": "Text content",
         },
         {
             "chunk_id": "docx-chunk",
@@ -234,6 +236,7 @@ def test_chat_service_returns_format_aware_source_locations():
             "line_range": None,
             "paragraph_range": (4, 6),
             "distance": 0.2,
+            "excerpt": "Word content",
         },
     ]
 

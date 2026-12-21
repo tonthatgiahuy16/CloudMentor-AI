@@ -42,6 +42,7 @@ def _authenticate(
     access_token = create_access_token(
         employee_id=user.employee_id,
         role=user.role,
+        password_hash=user.password_hash,
     )
     max_age = config.ACCESS_TOKEN_EXPIRE_MINUTES * 60
 

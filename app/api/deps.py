@@ -1,11 +1,13 @@
 """Shared FastAPI authentication and authorization dependencies."""
 
+from secrets import compare_digest
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 
 from app.core import config
 from app.core.database import SessionLocal
-from app.core.security import TokenError, decode_access_token
+from app.core.security import TokenError, credential_fingerprint, decode_access_token
 from app.db_models.user import User
 from app.repos.user_repository import UserRepository
 
@@ -57,6 +59,9 @@ def get_current_user(
 
     if user is None or not user.is_active:
         raise _unauthorized("User is inactive or unknown")
+
+    if not compare_digest(payload["cv"], credential_fingerprint(user.password_hash)):
+        raise _unauthorized("Invalid or expired access token")
 
     return user
 

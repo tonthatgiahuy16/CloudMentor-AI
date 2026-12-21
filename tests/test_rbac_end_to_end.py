@@ -39,10 +39,12 @@ def client(quiz_db_session):
         app.dependency_overrides.clear()
 
 
-def _headers(employee_id, role):
+def _headers(employee_id, role, db_session):
+    user = UserRepository(db_session).get_by_employee_id(employee_id)
     token = create_access_token(
         employee_id=employee_id,
         role=role,
+        password_hash=user.password_hash,
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -101,28 +103,28 @@ class FakeAttemptRepository:
 
 
 def test_employee_cannot_list_admin_documents(client):
-    test_client, _ = client
+    test_client, db_session = client
     app.dependency_overrides[get_document_repository] = (
         lambda: FakeDocumentRepository()
     )
 
     response = test_client.get(
         "/documents/",
-        headers=_headers("alice", "employee"),
+        headers=_headers("alice", "employee", db_session),
     )
 
     assert response.status_code == 403
 
 
 def test_admin_can_list_documents(client):
-    test_client, _ = client
+    test_client, db_session = client
     app.dependency_overrides[get_document_repository] = (
         lambda: FakeDocumentRepository()
     )
 
     response = test_client.get(
         "/documents/",
-        headers=_headers("root", "admin"),
+        headers=_headers("root", "admin", db_session),
     )
 
     assert response.status_code == 200
@@ -130,7 +132,7 @@ def test_admin_can_list_documents(client):
 
 
 def test_employee_cannot_create_subject(client):
-    test_client, _ = client
+    test_client, db_session = client
     app.dependency_overrides[get_subject_repository] = (
         lambda: FakeSubjectRepository()
     )
@@ -138,21 +140,21 @@ def test_employee_cannot_create_subject(client):
     response = test_client.post(
         "/subjects/",
         json={"name": "Policies"},
-        headers=_headers("alice", "employee"),
+        headers=_headers("alice", "employee", db_session),
     )
 
     assert response.status_code == 403
 
 
 def test_employee_can_list_subjects(client):
-    test_client, _ = client
+    test_client, db_session = client
     app.dependency_overrides[get_subject_repository] = (
         lambda: FakeSubjectRepository()
     )
 
     response = test_client.get(
         "/subjects/",
-        headers=_headers("alice", "employee"),
+        headers=_headers("alice", "employee", db_session),
     )
 
     assert response.status_code == 200
@@ -160,7 +162,7 @@ def test_employee_can_list_subjects(client):
 
 
 def test_start_attempt_uses_token_identity_not_request_body(client):
-    test_client, _ = client
+    test_client, db_session = client
     grading = FakeGradingService()
     app.dependency_overrides[get_quiz_grading_service] = (
         lambda: grading
@@ -169,7 +171,7 @@ def test_start_attempt_uses_token_identity_not_request_body(client):
     response = test_client.post(
         "/quizzes/quiz-1/attempts",
         json={"employee_id": "someone-else"},
-        headers=_headers("alice", "employee"),
+        headers=_headers("alice", "employee", db_session),
     )
 
     assert response.status_code == 201
@@ -180,7 +182,7 @@ def test_start_attempt_uses_token_identity_not_request_body(client):
 
 
 def test_employee_cannot_read_another_employees_attempt(client):
-    test_client, _ = client
+    test_client, db_session = client
     grading = FakeGradingService()
     app.dependency_overrides[get_quiz_grading_service] = (
         lambda: grading
@@ -191,7 +193,7 @@ def test_employee_cannot_read_another_employees_attempt(client):
 
     response = test_client.get(
         "/quizzes/attempts/attempt-1",
-        headers=_headers("alice", "employee"),
+        headers=_headers("alice", "employee", db_session),
     )
 
     assert response.status_code == 404
@@ -199,7 +201,7 @@ def test_employee_cannot_read_another_employees_attempt(client):
 
 
 def test_employee_cannot_submit_another_employees_attempt(client):
-    test_client, _ = client
+    test_client, db_session = client
     grading = FakeGradingService()
     app.dependency_overrides[get_quiz_grading_service] = (
         lambda: grading
@@ -211,7 +213,7 @@ def test_employee_cannot_submit_another_employees_attempt(client):
     response = test_client.post(
         "/quizzes/attempts/attempt-1/submit",
         json={"answers": []},
-        headers=_headers("alice", "employee"),
+        headers=_headers("alice", "employee", db_session),
     )
 
     assert response.status_code == 404
@@ -219,7 +221,7 @@ def test_employee_cannot_submit_another_employees_attempt(client):
 
 
 def test_admin_can_read_any_attempt(client):
-    test_client, _ = client
+    test_client, db_session = client
     grading = FakeGradingService(
         result={
             "attempt_id": "attempt-1",
@@ -241,7 +243,7 @@ def test_admin_can_read_any_attempt(client):
 
     response = test_client.get(
         "/quizzes/attempts/attempt-1",
-        headers=_headers("root", "admin"),
+        headers=_headers("root", "admin", db_session),
     )
 
     assert response.status_code == 200
@@ -249,35 +251,35 @@ def test_admin_can_read_any_attempt(client):
 
 
 def test_employee_cannot_read_training_overview(client):
-    test_client, _ = client
+    test_client, db_session = client
     app.dependency_overrides[get_quiz_grading_service] = (
         lambda: FakeGradingService()
     )
 
     response = test_client.get(
         "/quizzes/quiz-1/overview",
-        headers=_headers("alice", "employee"),
+        headers=_headers("alice", "employee", db_session),
     )
 
     assert response.status_code == 403
 
 
 def test_admin_can_read_training_overview(client):
-    test_client, _ = client
+    test_client, db_session = client
     app.dependency_overrides[get_quiz_grading_service] = (
         lambda: FakeGradingService()
     )
 
     response = test_client.get(
         "/quizzes/quiz-1/overview",
-        headers=_headers("root", "admin"),
+        headers=_headers("root", "admin", db_session),
     )
 
     assert response.status_code == 200
 
 
 def test_missing_token_is_rejected_before_service_use(client):
-    test_client, _ = client
+    test_client, db_session = client
 
     response = test_client.get("/documents/")
 
@@ -285,11 +287,11 @@ def test_missing_token_is_rejected_before_service_use(client):
 
 
 def test_employee_token_cannot_access_metrics(client):
-    test_client, _ = client
+    test_client, db_session = client
 
     response = test_client.get(
         "/metrics/pipeline",
-        headers=_headers("alice", "employee"),
+        headers=_headers("alice", "employee", db_session),
     )
 
     assert response.status_code == 403
