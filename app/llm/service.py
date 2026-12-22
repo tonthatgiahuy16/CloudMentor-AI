@@ -4,6 +4,7 @@ import httpx
 from google import genai
 from google.genai import errors
 
+from app.core.logger import logger
 from app.llm.config import (
     GEMINI_API_KEY,
     LLM_MAX_ATTEMPTS,
@@ -51,7 +52,13 @@ class GeminiService:
         self,
         prompt: str
     ) -> str:
-        print("Using model:", MODEL_NAME)
+        logger.info(
+            "LLM request started",
+            extra={"structured": {
+                "model": MODEL_NAME,
+                "max_attempts": self.max_attempts,
+            }},
+        )
 
         for attempt in range(self.max_attempts):
             try:
@@ -67,7 +74,20 @@ class GeminiService:
                 TimeoutError,
                 httpx.TimeoutException,
             ) as exc:
-                if not self._is_retryable(exc):
+                retryable = self._is_retryable(exc)
+                logger.warning(
+                    "LLM provider attempt failed",
+                    extra={"structured": {
+                        "model": MODEL_NAME,
+                        "attempt": attempt + 1,
+                        "max_attempts": self.max_attempts,
+                        "error_type": type(exc).__name__,
+                        "provider_status": getattr(exc, "code", None),
+                        "retryable": retryable,
+                    }},
+                )
+
+                if not retryable:
                     raise LLMProviderError(
                         "LLM provider request failed"
                     ) from exc

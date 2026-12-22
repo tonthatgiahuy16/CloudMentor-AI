@@ -56,6 +56,41 @@ def test_retries_transient_provider_error_then_returns_answer(
     assert sleep_delays == [0.25]
 
 
+def test_logs_provider_status_without_logging_prompt(monkeypatch):
+    GeminiService = load_gemini_service(monkeypatch)
+    from app.llm import service as service_module
+
+    warnings = []
+    monkeypatch.setattr(
+        service_module.logger,
+        "warning",
+        lambda message, **kwargs: warnings.append((message, kwargs)),
+    )
+    models = FakeModels([
+        errors.ServerError(503, {}),
+        SimpleNamespace(text="grounded answer"),
+    ])
+    service = GeminiService(
+        client=SimpleNamespace(models=models),
+        max_attempts=2,
+        sleep=lambda _: None,
+    )
+
+    assert service.generate("private policy question") == "grounded answer"
+    assert len(warnings) == 1
+    message, kwargs = warnings[0]
+    assert message == "LLM provider attempt failed"
+    assert kwargs["extra"]["structured"] == {
+        "model": service_module.MODEL_NAME,
+        "attempt": 1,
+        "max_attempts": 2,
+        "error_type": "ServerError",
+        "provider_status": 503,
+        "retryable": True,
+    }
+    assert "private policy question" not in repr(warnings)
+
+
 def test_raises_controlled_unavailable_error_after_retry_exhausted(
     monkeypatch,
 ):
