@@ -1,6 +1,46 @@
 # CloudMentor AI — Project Status
 
-This document records the implementation status of CloudMentor AI at a specific point in Git history. It complements the public overview in [`README.md`](../README.md); it is not a daily development log or a replacement for issues and pull requests.
+This document supplements the [project overview](../README.md). The latest local checks cover the uncommitted working tree based on `571191f` (2026-12-22). DOCX and PDF extraction were merged at `34531a1` (PR #52, 2026-12-20). Browser sessions, employee history, chat counts and workspace changes remain local to the working tree.
+
+## Local verification (2026-12-22)
+
+On the uncommitted working tree based on `571191f`, Python 3.11.9 and Node.js
+24.14.1 were used on Windows. `python -m pytest -q -p no:cacheprovider` in the
+project virtual environment completed with **534 passed, 5 skipped, 2 warnings
+in 24.01s**. The five skips were two opt-in MinIO recovery cases and three
+opt-in PostgreSQL integration cases. The warnings concerned Starlette
+`TestClient` and a short key in a negative JWT test.
+
+`npm.cmd test --prefix frontend` completed with **21 passed** across three
+files. `npm.cmd run lint --prefix frontend` and `npm.cmd run build --prefix
+frontend` both passed. Frontend tests use jsdom and simulated HTTP responses.
+The tests did not verify a real browser, the Render deployment or the current
+working tree in GitHub Actions.
+
+The authoring UI no longer bulk-imports sample questions without a source.
+Sample buttons fill the form for review; the admin selects an indexed policy
+document before saving each question. Older drafts with unlinked questions
+remain unpublishable through the current UI because question editing and
+deletion are not implemented.
+
+## Working tree verification (2026-12-20)
+
+Browser sessions now use HttpOnly cookies. A protected API response of
+401 ends the matching UI session. Employee history comes from PostgreSQL.
+Legacy quiz history is preserved locally and is neither displayed nor
+imported because its owner cannot be verified. Uvicorn resolves proxy
+addresses for both login and chat limits.
+
+Only admins load draft quizzes from account-specific browser storage.
+Unscoped legacy drafts remain untouched because their owner is unknown.
+Sample questions carry no automatic policy citation. Retrying a partial
+import skipped prompts already present in the draft at this snapshot. That
+bulk-import path was removed from the current working tree.
+
+Authenticated employees can read aggregate document counts for an active
+subject via `GET /chat/scope`. Citations include the effective date from
+the same query that selects eligible document IDs. Changing subjects clears
+the previous chat. Quiz pass decisions use the raw score (at least 0.8).
 
 ## DOCX and PDF extraction (2026-12-20)
 
@@ -26,13 +66,22 @@ image with 24 English lines took 2.86 s and peaked at about 174 MiB RSS.
 This excludes the Python API, embedding model and database. Docker and Render
 capacity remain unverified.
 
-## Status snapshot
+## Local verification (2026-12-20)
+
+Local pytest run with dotenv loading and pytest caching disabled: 515 passed,
+3 skipped, 2 warnings in 35.33s. Two MinIO checks and the PostgreSQL
+concurrency check were opt-in. Warnings concerned TestClient and the short
+key in a negative JWT test. Frontend lint, build and 15 Vitest tests
+passed locally. These tests use jsdom and mocked HTTP responses. GitHub
+Actions, Render proxy and real browser checks remain pending.
+
+## Historical snapshot (2026-11-27)
 
 | Field | Value |
 | --- | --- |
 | Snapshot date | 2026-11-27 (merged on `main` at `a01a88f`; historical baseline 2026-11-09 below) |
 | Git baseline | MVP commits (`a114b50`–`5ac4967`), PR #50 (`d8a2f0c`), and PR #51 (`a01a88f`) are merged on `main`, including JWT auth/RBAC, observability, cosine vector-space pinning, Docker Compose, and the 488-test evidence update. |
-| Current milestone | MVP 1 policy versioning and date-aware retrieval, MVP 2 persisted onboarding quizzes, MVP 3 workspaces, JWT auth/RBAC, structured logging/pipeline metrics, and cosine-pinned retrieval are merged on `main`. The Render configuration remains a constrained demo blueprint, not evidence of a deployed service. |
+| Milestone at PR #51 | Policy versioning, date-aware retrieval, persisted onboarding quizzes, workspaces, JWT roles, pipeline metrics and cosine retrieval. |
 | Overall state | PostgreSQL remains the system of record and Chroma a rebuildable derived index. Policy documents use `effective_from` and exclusive `effective_until` dates; RAG selects eligible document IDs before vector retrieval. Quiz definitions, questions, options, attempts, and answers are stored in PostgreSQL, with server-side grading and question source-version references. `main` enforces JWT authentication, `admin`/`employee` roles, owner-scoped attempt access, JSON logging, and cosine-space startup validation. |
 | Local verification | `488 passed, 3 skipped, 2 warnings in 22.98s` for the full backend suite (3 opt-in MinIO/PostgreSQL integration cases skipped). Frontend `npm run lint` and `npm run build` passed. Live 39-case `cosine` retrieval sweep scored `27/27` (`100%`) at `0.50` and recommended `0.55`. Target Alembic revision is `f3b7c9d1e2a4` (applied locally). These are local checks, not CI or production deployment evidence. |
 
@@ -86,13 +135,14 @@ CloudMentor AI currently supports this local workflow:
 
 ```text
 create subject
-    -> validate and retain a canonical PDF, UTF-8 TXT, or body-paragraph DOCX through the configured source-storage adapter
-    -> record source URI, SHA-256, and file size in PostgreSQL
-    -> reject an active duplicate or retry a failed ingestion with the same identity
+    -> validate a PDF, UTF-8 TXT or DOCX and check for duplicates within the subject
+    -> reserve a document ID or reuse the failed document's ID for retry
+    -> retain the original through the storage adapter and record its URI, SHA-256 and size
     -> read source bytes through storage, then extract, clean, and preserve page, line, or paragraph boundaries
     -> chunk, embed, and index with format-aware source metadata
     -> track document lifecycle and processing activity in PostgreSQL
-    -> ask a question within the selected subject
+    -> activate a policy version and ask a question within the selected subject
+    -> resolve eligible document IDs for the requested date before vector retrieval
     -> return an answer constrained by retrieved context
     -> show document and page, line-range, or paragraph-range references
     -> either delete a document from active use
@@ -133,7 +183,7 @@ A live local recovery was verified on 2026-10-17 against the application state m
 | Policy effective windows and date-aware RAG | Implemented on `main` | `effective_from` and exclusive `effective_until` are stored in PostgreSQL; business-date handling and eligible-document filtering constrain retrieval, with version-aware citations. Migration: `7a2d5f1c9b31`. |
 | Onboarding quiz authoring, publication, and grading | Implemented on `main` | PostgreSQL quiz, question, option, attempt, and answer tables; published quizzes use stored answer keys; server-side grading and score bounds are tested. Migration: `c4f1a9b2d7e5`. |
 | Quiz source lineage | Implemented on `main` | Questions can retain `source_document_id` and `source_document_version`; quiz API and frontend expose source context. |
-| Employee and training-admin workspaces | Implemented with token-scoped navigation on `main` | Frontend login stores a bearer token, attaches it to API calls, and shows pages allowed by the token role. Backend authentication and role checks now enforce the boundary; this is still a single-company demo identity model. |
+| Employee and training-admin workspaces | Implemented in the tested working tree | The browser uses an HttpOnly session cookie. The API checks the current user's role. Employees see subject counts and their own graded history. Admins manage documents and review training reports. See [workspace tests](../frontend/tests/workspace.test.tsx). |
 | Answer and source rendering | Implemented | Frontend renders context-constrained answers with document plus page, line-range, or paragraph-range references |
 | Document deletion | Implemented and automatically covered | PDF, TXT, and DOCX lifecycle tests verify Chroma removal, PostgreSQL `DELETED` state, and post-delete retrieval behavior |
 | Retained-source Chroma rebuild | Implemented through subject restore | Automated multi-format and failure-path rebuild tests plus live local-filesystem and MinIO cycles preserve source identity and lineage; the MinIO cycle rebuilt 14 TXT/DOCX/PDF chunks and preserved format-aware citations, and a live outage retry rebuilt the same document without duplicate vectors |
@@ -143,7 +193,7 @@ A live local recovery was verified on 2026-10-17 against the application state m
 | Retrieval-evaluation baseline | Implemented locally and expanded | A versioned 39-case TXT/DOCX/PDF dataset (27 answerable, 12 unanswerable) covers lineage, transform, validation, lifecycle, storage, date windows, bilingual lineage queries, distractors, and unanswerable questions. A threshold-calibration sweep recommends a cosine cutoff from observed distances. Earlier user-reported paragraph-aware evidence returned expected evidence for 11/11 answerable cases in the smaller set. |
 | Answer-quality and faithfulness baseline | Implemented locally | Human-reviewed answer correctness, faithfulness, and refusal labels are combined with automated citation-coverage scoring from source lineage. The original narrow live baseline scored 3/3 answerable cases and 1/1 appropriate refusal; a later unanswerable-only run produced 3/3 correct refusals. Broader answer quality remains unmeasured. |
 | Gemini provider resilience | Implemented and automatically covered | The service retries transient Google SDK `429` and `503` errors plus timeout errors with bounded exponential backoff; retry exhaustion maps to a controlled `503`, other provider errors to `502`. No circuit breaker or provider fallback exists. |
-| Controlled public-demo configuration | Implemented, not deployed | Dockerfile, Render Blueprint, persistent-disk paths, CORS allow-listing, `/healthz`, dependency-checking `/readyz`, demo-mode mutation blocking, token-protected seed, and an in-memory chat limit are present. It remains a one-instance demo design, not production operations. |
+| Controlled public-demo configuration | Deployment unverified | The Render blueprint specifies one instance with persistent storage. The API includes CORS, health probes, demo mutation restrictions, operator-only seeding and separate process-local limits for authentication and chat. See the [staging checks](RENDER_PUBLIC_DEMO.md). |
 | Production operations | Partially addressed; not production-ready | Independent backups, tenant isolation, shared/distributed rate limiting, external monitoring/alerting, and an active deployment remain out of scope. JWT authentication, admin/employee authorization, JSON logging, and PostgreSQL-backed pipeline metrics are implemented on `main`. |
 
 ## Verification evidence
@@ -152,7 +202,7 @@ A live local recovery was verified on 2026-10-17 against the application state m
 
 - **User-reported verification on 2026-11-09:** after `test_date_utils.py` was added to the explicit `python_files` list, the backend suite completed with `439 passed, 3 skipped, 1 warning in 7.79s`. The three skipped cases are the opt-in MinIO and PostgreSQL integration tests (two MinIO cases and one PostgreSQL concurrency case); the warning is the existing Starlette `TestClient` dependency deprecation. Frontend `npm run lint` and `npm run build` passed in a separate local run. The configured PostgreSQL database reported Alembic head `c4f1a9b2d7e5`. These are local checks, not CI or a deployment check.
 - **User-reported evidence:** the full backend suite passed with `344 passed, 3 skipped, 1 warning in 5.48s` after the merged paragraph-aware DOCX chunking, retrieval-evaluation, and Gemini-resilience changes. The run used a project-local pytest base temporary directory to avoid the inaccessible default Windows temp root.
-- PR #49 passed all four GitHub Actions checks after the unit-test job was updated to install the Gemini SDK required by the new resilience tests. The workflow still runs unit tests, frontend lint/build, MinIO recovery integration, and PostgreSQL concurrent-ingestion integration as separate jobs.
+- PR #49 passed all four GitHub Actions checks after the unit-test job was updated to install the Gemini SDK required by the new resilience tests. The [current workflow](../.github/workflows/tests.yml) defines separate jobs for backend tests, frontend lint/tests/build, MinIO recovery and PostgreSQL concurrent ingestion.
 - The full backend suite passed locally against retrieval-evaluation feature commit `061224df9259d4d96c7c2a14546789ee3b86b5c1` with `313 passed, 3 skipped` and one existing Starlette `TestClient` dependency deprecation warning. The local run used a project-local pytest temporary directory because the default Windows pytest temp root was inaccessible.
 - The full backend suite passed locally against answer-evaluation feature commit `f67f448` with `320 passed, 3 skipped` and the same existing warning. This run also used a project-local pytest temporary directory.
 - The full backend suite passed locally against F02 prevention commit `d964367574166c50921932c11127957081e260b5` with `322 passed, 3 skipped`, and one existing warning. Focused PDF-service and lifecycle regression scopes also passed.
@@ -284,6 +334,7 @@ Result: **passed**.
 | Data | Current owner | Current limitation |
 | --- | --- | --- |
 | Subject and document metadata | PostgreSQL | No production backup or restore procedure yet |
+| Accounts, quiz definitions, attempts and grades | PostgreSQL | The authoring UI uses a per-admin draft cache. Losing the local cache can interrupt editing. Personal results come from the API. |
 | Document and subject lifecycle state | PostgreSQL | Recovery workflows are operator-invoked rather than scheduled |
 | Accepted PDF, TXT, and DOCX sources | Configured `LocalSourceStorage` or `MinioSourceStorage` | Both adapters support path-independent reads for retry and rebuild; all eight eligible local sources were migrated and verified while their local copies were retained; ten legacy rows still lack complete source metadata, and the verified MinIO service has no independent backup yet |
 | Chunk vectors and retrieval metadata | Chroma | Derived and rebuildable when retained source metadata is complete; reconciliation has bounded operator repair for orphan chunks and indexed documents with no chunks; deterministic chunk IDs were verified locally across one isolated Trash and Restore exercise |
@@ -292,6 +343,9 @@ Result: **passed**.
 PostgreSQL is the system of record for identity, metadata, and lifecycle state. Chroma is a derived retrieval index. Chroma can be audited against PostgreSQL and rebuilt through subject restore when a valid retained source exists. The storage boundary removes filesystem assumptions from extraction and lifecycle recovery, while the current MinIO guarantee remains local because the service and its volume are not independently backed up or operated as production infrastructure.
 
 ## Known limitations
+
+- The [demo seed service](../app/services/demo_seed_service.py) activates indexed policies using the manifest date and repairs previously seeded indexed documents without an effective date. A real Render run remains unverified. See the [release checks](RENDER_PUBLIC_DEMO.md#release-checks).
+- [Browser uploads](../frontend/src/services/api.ts) now report activation failures with the document ID so an admin can activate the indexed document from the library.
 
 - The controlled migration covered all eight eligible local sources, but ten legacy document rows still lack the complete retained-source metadata required for automatic migration.
 - The verified MinIO service and volume are local; independent source-file and PostgreSQL backup and restore procedures are not established.
@@ -307,7 +361,7 @@ PostgreSQL is the system of record for identity, metadata, and lifecycle state. 
 - The retrieval benchmark now contains 39 cases (27 answerable, 12 unanswerable), with a local `cosine` calibration sweep scoring `27/27` at `0.50` and recommending `0.55` (`26/27` hit rate, reducing unanswerable context returns from `11/12` to `7/12`); it remains a local fixture evaluation. Answer correctness, faithfulness, and refusal are still human-reviewed on a narrow baseline; broader relevance and answer quality are unbenchmarked.
 - CI does not run live PostgreSQL, Chroma, embedding, and Gemini as one integration workflow.
 - Structured operational logging exists as JSON request and pipeline-stage events with request ids and redaction; PostgreSQL-backed stage metrics exist. External metrics aggregation, tracing, and alerting remain incomplete.
-- JWT authentication and role-based authorization are implemented on `main`. Tenant isolation is not implemented. Chat rate limiting is process-local, so it is not sufficient for a horizontally scaled deployment.
+- JWT authentication and role-based authorization cover a single company. Login and token requests share one process-local limit. Chat uses a separate process-local limit. Multiple workers or instances do not share counters.
 - `/healthz` and dependency-checking `/readyz` exist, but they are not monitoring, alerting, or proof of a deployed service.
 - A constrained Render demo configuration exists, but no active deployment is established. Its persistent disk is not an independent backup, and the token-protected demo seed requires operator handling.
 - Gemini retries only `429`, `503`, and timeout failures. There is no circuit breaker, provider fallback, retry jitter, or persisted checkpoint/cache for batch answer evaluation.
