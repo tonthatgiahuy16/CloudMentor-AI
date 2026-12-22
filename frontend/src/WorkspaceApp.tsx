@@ -1,9 +1,10 @@
-import { type FormEvent, useEffect, useMemo, useState } from 'react'
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 
 import ChatPanel from './components/ChatPanel'
 import MyResultsPanel from './components/MyResultsPanel'
 import OnboardingQuizPanel from './components/OnboardingQuizPanel'
 import SubjectLifecyclePanel from './components/SubjectLifecyclePanel'
+import { Drawer, ModalDialog } from './components/Overlay'
 import TrainingOverviewPanel from './components/TrainingOverviewPanel'
 import UploadPanel from './components/UploadPanel'
 import {
@@ -13,9 +14,11 @@ import {
   getSubjects,
 } from './services/api'
 import {
-  clearSession,
   getIdentity,
   login,
+  logout,
+  restoreSession,
+  SESSION_EXPIRED,
   type AuthIdentity,
   type UserRole,
 } from './services/auth'
@@ -54,12 +57,12 @@ type ActivePage =
 type LibraryView = 'sources' | 'lifecycle'
 
 const PAGE_LABELS: Record<ActivePage, string> = {
-  library: 'Kho chính sách & Phiên bản',
-  authoring: 'Biên soạn & Phát hành đề',
+  library: 'Kho chính sách',
+  authoring: 'Biên soạn đề',
   overview: 'Tổng quan đào tạo',
   chat: 'Tra cứu nội quy',
   quiz: 'Làm bài kiểm tra',
-  'my-results': 'Kết quả bài làm của tôi',
+  'my-results': 'Kết quả của tôi',
 }
 
 const ROLE_PAGES: Record<UserRole, ActivePage[]> = {
@@ -123,6 +126,7 @@ function WorkspaceApp() {
   const [identity, setIdentity] = useState<AuthIdentity | null>(
     () => getIdentity(),
   )
+  const [isRestoringSession, setIsRestoringSession] = useState(true)
   const userRole: UserRole = identity?.role ?? 'employee'
   const [activePage, setActivePage] = useState<ActivePage>(
     () => (getIdentity()?.role === 'admin' ? 'library' : 'chat'),
@@ -134,12 +138,27 @@ function WorkspaceApp() {
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<DocumentRecord | null>(null)
+  const [isUploadDrawerOpen, setIsUploadDrawerOpen] = useState(false)
+  const [libraryNotice, setLibraryNotice] = useState<string | null>(null)
+  const [highlightedDocumentId, setHighlightedDocumentId] = useState<string | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
   const [activatingId, setActivatingId] = useState<string | null>(null)
+  const [activationTarget, setActivationTarget] = useState<DocumentRecord | null>(null)
+  const [activationDate, setActivationDate] = useState(
+    () => new Intl.DateTimeFormat('en-CA').format(new Date()),
+  )
+  const [activationSupersedesId, setActivationSupersedesId] = useState('')
   const [overviewRefreshKey, setOverviewRefreshKey] = useState(0)
   const [loginEmployeeId, setLoginEmployeeId] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
   const [loginError, setLoginError] = useState<string | null>(null)
+  const [logoutError, setLogoutError] = useState<string | null>(null)
   const [isLoggingIn, setIsLoggingIn] = useState(false)
+  const [docSearch, setDocSearch] = useState('')
+  const [docStatusFilter, setDocStatusFilter] = useState<
+    'all' | 'applicable' | 'awaiting_activation' | 'pending' | 'failed' | 'inactive'
+  >('all')
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -168,13 +187,39 @@ function WorkspaceApp() {
     }
   }
 
-  function handleLogout() {
-    clearSession()
+  function resetWorkspace() {
     setIdentity(null)
+    setLibraryView('sources')
+    setIsLoading(true)
     setDocuments([])
     setSubjects([])
     setSelectedSubjectId('')
     setActivePage('chat')
+    setError(null)
+    setLogoutError(null)
+  }
+
+  useEffect(() => {
+    function onExpired() {
+      resetWorkspace()
+      setLoginError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.')
+    }
+    window.addEventListener(SESSION_EXPIRED, onExpired)
+    return () => window.removeEventListener(SESSION_EXPIRED, onExpired)
+  }, [])
+
+  async function handleLogout() {
+    setLogoutError(null)
+    try {
+      await logout()
+      resetWorkspace()
+    } catch (requestError) {
+      setLogoutError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Không thể đăng xuất. Vui lòng thử lại.',
+      )
+    }
   }
 
   async function refreshDocuments() {
@@ -182,13 +227,33 @@ function WorkspaceApp() {
 
     try {
       setDocuments(await getDocuments())
+      return true
     } catch (requestError) {
       setError(
         requestError instanceof Error
           ? requestError.message
           : 'Đã xảy ra lỗi không xác định khi tải danh sách văn bản',
       )
+      return false
     }
+  }
+
+  useEffect(() => () => {
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
+  }, [])
+
+  async function handleDocumentUploaded(documentId?: string) {
+    const refreshed = await refreshDocuments()
+    if (!documentId || !refreshed) return
+
+    setLibraryNotice('Đã nạp tài liệu. Danh sách văn bản đã được cập nhật.')
+    setHighlightedDocumentId(documentId)
+    setIsUploadDrawerOpen(false)
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedDocumentId(null)
+      highlightTimerRef.current = null
+    }, 1600)
   }
 
   async function refreshSubjects() {
@@ -233,6 +298,30 @@ function WorkspaceApp() {
       setIsLoading(false)
     }
   }
+
+  useEffect(() => {
+    let isMounted = true
+
+    async function hydrateSession() {
+      try {
+        const restored = await restoreSession()
+        if (!isMounted || !restored) return
+
+        setIdentity(restored)
+        setActivePage(restored.role === 'admin' ? 'library' : 'chat')
+      } finally {
+        if (isMounted) {
+          setIsRestoringSession(false)
+        }
+      }
+    }
+
+    void hydrateSession()
+
+    return () => {
+      isMounted = false
+    }
+  }, [])
 
   useEffect(() => {
     if (!identity) {
@@ -293,20 +382,33 @@ function WorkspaceApp() {
     ])
   }
 
-  async function handleActivateDocument(document: DocumentRecord) {
-    setActivatingId(document.document_id)
+  function openActivationForm(document: DocumentRecord) {
+    const today = new Intl.DateTimeFormat('en-CA').format(new Date())
+    setActivationTarget(document)
+    setActivationDate(today)
+    setActivationSupersedesId('')
     setError(null)
+  }
+
+  async function handleConfirmActivateDocument(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!activationTarget) return
+
+    setActivatingId(activationTarget.document_id)
+    setError(null)
+    setLibraryNotice(null)
 
     try {
-      const today = new Intl.DateTimeFormat('en-CA').format(new Date())
-      const effectiveFrom = document.effective_from ?? document.effective_date ?? today
-
+      const targetName = activationTarget.filename
       await activatePolicyVersion({
-        documentId: document.document_id,
-        effectiveFrom,
-        supersedesDocumentId: null,
+        documentId: activationTarget.document_id,
+        effectiveFrom: activationDate,
+        supersedesDocumentId: activationSupersedesId || null,
       })
+      setActivationTarget(null)
+      setActivationSupersedesId('')
       await refreshDocuments()
+      setLibraryNotice(`Đã kích hoạt áp dụng "${targetName}" từ ngày ${activationDate}.`)
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -318,20 +420,21 @@ function WorkspaceApp() {
     }
   }
 
-  async function handleDelete(document: DocumentRecord) {
-    const confirmed = window.confirm(
-      `Gỡ văn bản chính sách "${document.filename}" khỏi hệ thống?`,
-    )
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return
+    const target = deleteTarget
 
-    if (!confirmed) return
-
-    setDeletingId(document.document_id)
+    setDeletingId(target.document_id)
     setError(null)
+    setLibraryNotice(null)
 
     try {
-      await deleteDocument(document.document_id)
+      await deleteDocument(target.document_id)
+      setDeleteTarget(null)
       await refreshDocuments()
+      setLibraryNotice(`Đã gỡ văn bản chính sách "${target.filename}" khỏi hệ thống.`)
     } catch (requestError) {
+      setDeleteTarget(null)
       setError(
         requestError instanceof Error
           ? requestError.message
@@ -363,21 +466,104 @@ function WorkspaceApp() {
       || document.status === 'UPLOADED'
     ),
   ).length
+  const failedCount = visibleDocuments.filter(
+    (document) => document.status === 'FAILED',
+  ).length
+  const awaitingActivationCount = visibleDocuments.filter(
+    (document) => (
+      document.status === 'INDEXED'
+      && !(document.effective_from ?? document.effective_date)
+    ),
+  ).length
+  const filteredDocuments = useMemo(() => {
+    const query = docSearch.trim().toLowerCase()
+    return visibleDocuments.filter((document) => {
+      const matchesQuery = !query || document.filename.toLowerCase().includes(query)
+      if (!matchesQuery) return false
+      const isApplicable = isDocumentApplicableNow(document)
+      const effectiveFrom = document.effective_from ?? document.effective_date
+      if (docStatusFilter === 'applicable') return isApplicable
+      if (docStatusFilter === 'awaiting_activation') {
+        return document.status === 'INDEXED' && !effectiveFrom
+      }
+      if (docStatusFilter === 'pending') {
+        return document.status === 'PROCESSING' || document.status === 'UPLOADED'
+      }
+      if (docStatusFilter === 'failed') {
+        return document.status === 'FAILED'
+      }
+      if (docStatusFilter === 'inactive') {
+        return (
+          !isApplicable
+          && !(document.status === 'INDEXED' && !effectiveFrom)
+          && document.status !== 'PROCESSING'
+          && document.status !== 'UPLOADED'
+          && document.status !== 'FAILED'
+        )
+      }
+      return true
+    })
+  }, [visibleDocuments, docSearch, docStatusFilter])
 
   const currentNavPages = ROLE_PAGES[userRole]
 
+  if (isRestoringSession) {
+    return (
+      <div className="auth-shell">
+        <section className="document-panel login-panel">
+          <div className="state-message">
+            <strong>Đang kiểm tra phiên đăng nhập...</strong>
+            <span>Vui lòng chờ trong giây lát.</span>
+          </div>
+        </section>
+      </div>
+    )
+  }
+
   if (!identity) {
     return (
-      <div className="app-shell">
-        <main className="main-content">
-          <section className="document-panel login-panel">
+      <div className="auth-shell">
+        <div className="auth-split">
+          <section className="auth-brand-panel" aria-label="Giới thiệu CloudMentor AI">
+            <div className="brand">
+              <span className="brand-mark" aria-hidden="true">CM</span>
+              <div className="brand-copy">
+                <strong>CloudMentor AI</strong>
+                <span>Knowledge &amp; Onboarding</span>
+              </div>
+            </div>
+
+            <div className="auth-brand-body">
+              <h1>Quản trị tri thức chính sách &amp; đào tạo hội nhập</h1>
+              <p>
+                Nền tảng tập trung giúp nhân viên tra cứu quy định có dẫn nguồn chính xác và hoàn thành đánh giá nhận thức nội bộ.
+              </p>
+
+              <ul className="auth-highlights">
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+                  <span>Tra cứu theo phiên bản tài liệu đang có hiệu lực</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+                  <span>Đối chiếu trực tiếp tên văn bản và vị trí trích dẫn</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+                  <span>Biên soạn, chấm điểm và theo dõi tiến độ đào tạo</span>
+                </li>
+              </ul>
+            </div>
+
+            <p className="auth-brand-footer">Doanh nghiệp mẫu · Single-tenant MVP</p>
+          </section>
+
+          <section className="document-panel login-panel auth-form-panel">
             <div className="panel-heading">
               <div>
-                <span className="panel-kicker">CloudMentor AI</span>
-                <h1>Đăng nhập</h1>
+                <h2>Đăng nhập hệ thống</h2>
                 <p>
-                  Dùng mã nhân viên và mật khẩu được cấp để truy cập
-                  không gian làm việc.
+                  Nhập mã nhân viên và mật khẩu được cấp để tiếp tục.
                 </p>
               </div>
             </div>
@@ -427,7 +613,7 @@ function WorkspaceApp() {
               </button>
             </form>
           </section>
-        </main>
+        </div>
       </div>
     )
   }
@@ -437,9 +623,9 @@ function WorkspaceApp() {
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">CM</span>
-          <div>
+          <div className="brand-copy">
             <strong>CloudMentor</strong>
-            <span> Chính sách & Đào tạo Onboarding</span>
+            <span>Chính sách &amp; Đào tạo</span>
           </div>
         </div>
 
@@ -458,42 +644,30 @@ function WorkspaceApp() {
           ))}
         </nav>
 
-        <div className="sidebar-note">
-          <span className="health-dot" aria-hidden="true" />
-          <div>
-            <strong>Chuyên mục đang chọn</strong>
-            <span>{selectedSubject?.name ?? 'Chưa chọn chuyên mục'}</span>
+        <div className="sidebar-footer">
+          <div className="sidebar-user-meta">
+            <span className="sidebar-avatar" aria-hidden="true">
+              {identity.employee_id.slice(0, 1).toUpperCase()}
+            </span>
+            <div className="sidebar-user-copy">
+              <strong>{identity.employee_id}</strong>
+              <span>{userRole === 'admin' ? 'Quản trị đào tạo' : 'Nhân viên'}</span>
+            </div>
           </div>
+          <button
+            type="button"
+            className="sidebar-logout-button"
+            onClick={handleLogout}
+          >
+            Đăng xuất
+          </button>
         </div>
       </aside>
 
       <div className="workspace">
         <header className="workspace-bar">
-          <div className="workspace-title">
-            <span>Doanh nghiệp mẫu · Single-tenant MVP</span>
-            <strong>{PAGE_LABELS[activePage]}</strong>
-          </div>
-
-          <div className="role-switcher-box">
-            <span className="role-switcher-label">
-              {userRole === 'admin'
-                ? '👔 Người phụ trách đào tạo'
-                : '🎓 Nhân viên mới'}
-            </span>
-            <span className="role-switcher-label">
-              {identity.employee_id}
-            </span>
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={handleLogout}
-            >
-              Đăng xuất
-            </button>
-          </div>
-
           <label className="subject-context" htmlFor="workspace-subject">
-            <span>Chuyên mục Onboarding</span>
+            <span>Chuyên mục</span>
             <select
               id="workspace-subject"
               value={selectedSubjectId}
@@ -511,30 +685,62 @@ function WorkspaceApp() {
               ))}
             </select>
           </label>
-        </header>
 
-        <main className="main-content">
+          <button
+            type="button"
+            className="secondary-button mobile-logout-button"
+            onClick={handleLogout}
+          >
+            Đăng xuất ({identity.employee_id})
+          </button>
+        </header>
+        {logoutError && (
+          <div className="workspace-alert-wrap">
+            <div className="error-banner" role="alert">{logoutError}</div>
+          </div>
+        )}
+
+        <main key={activePage === 'library' ? `library-${libraryView}` : activePage} className="main-content page-transition" tabIndex={-1}>
+          {error && (
+            <div className="error-banner" role="alert">
+              <span>{error}</span>
+              <button type="button" disabled={isLoading} onClick={() => void refreshWorkspace()}>
+                Thử lại
+              </button>
+            </div>
+          )}
           {activePage === 'library' && (
             <>
               <header className="page-header">
                 <div>
-                  <span className="eyebrow">PostgreSQL System of Record</span>
                   <h1>Kho chính sách</h1>
                   <p>
                     {IS_DEMO_MODE
                       ? 'Khám phá văn bản nội quy và tra cứu chính sách có dẫn nguồn trong phạm vi demo.'
-                      : 'Quản lý văn bản onboarding (nội quy, nghỉ phép, bảo mật, quy trình hỗ trợ), kiểm soát ngày hiệu lực và trạng thái phiên bản áp dụng.'}
+                      : 'Quản lý văn bản nội quy, kiểm soát ngày hiệu lực và trạng thái phiên bản đang áp dụng.'}
                   </p>
                 </div>
 
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={() => void refreshWorkspace()}
-                  disabled={isLoading}
-                >
-                  {isLoading ? 'Đang đồng bộ...' : 'Đồng bộ dữ liệu'}
-                </button>
+                <div className="page-header-actions">
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => void refreshWorkspace()}
+                    disabled={isLoading}
+                  >
+                    {isLoading ? 'Đang đồng bộ...' : 'Đồng bộ dữ liệu'}
+                  </button>
+                  {!IS_DEMO_MODE && libraryView === 'sources' && visibleDocuments.length > 0 && (
+                    <button
+                      className="primary-button"
+                      type="button"
+                      data-overlay-focus-fallback
+                      onClick={() => setIsUploadDrawerOpen(true)}
+                    >
+                      + Nạp tài liệu
+                    </button>
+                  )}
+                </div>
               </header>
 
               {!IS_DEMO_MODE && (
@@ -560,55 +766,119 @@ function WorkspaceApp() {
                 </div>
               )}
 
-              {error && (
-                <div className="error-banner" role="alert">
-                  <span>{error}</span>
-                  <button type="button" onClick={() => void refreshWorkspace()}>
-                    Thử lại
-                  </button>
-                </div>
-              )}
-
               {(IS_DEMO_MODE || libraryView === 'sources') ? (
-                <>
-                  <section className="summary-grid" aria-label="Tổng quan văn bản chính sách">
-                    <article className="summary-card">
-                      <span>Văn bản trong chuyên mục</span>
-                      <strong>{visibleDocuments.length}</strong>
-                      <small>Tệp gốc chuẩn đã đăng ký</small>
-                    </article>
-                    <article className="summary-card success-card">
-                      <span>Phiên bản đang áp dụng</span>
-                      <strong>{applicableCount}</strong>
-                      <small>Trong PostgreSQL allow-list</small>
-                    </article>
-                    <article className="summary-card processing-card">
-                      <span>Đang xử lý chỉ mục</span>
-                      <strong>{processingCount}</strong>
-                      <small>Extract → Chunk → Embed</small>
-                    </article>
-                  </section>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                  {libraryNotice && (
+                    <p className="form-message success-message" role="status">
+                      {libraryNotice}
+                    </p>
+                  )}
 
-                  {!IS_DEMO_MODE && (
-                    <UploadPanel
-                      subjects={subjects}
-                      subjectId={selectedSubjectId}
-                      documents={visibleDocuments}
-                      onSubjectChange={setSelectedSubjectId}
-                      onSubjectCreated={handleSubjectCreated}
-                      onUploaded={refreshDocuments}
-                    />
+                  {(failedCount > 0 || awaitingActivationCount > 0 || processingCount > 0) && (
+                    <div
+                      className={`attention-strip ${failedCount > 0 ? 'is-danger' : ''}`}
+                      role="status"
+                    >
+                      <span>
+                        <strong>Cần chú ý:</strong>{' '}
+                        {[
+                          failedCount > 0 ? `${failedCount} tài liệu lỗi chỉ mục` : null,
+                          awaitingActivationCount > 0 ? `${awaitingActivationCount} tài liệu đã lập chỉ mục chờ kích hoạt` : null,
+                          processingCount > 0 ? `${processingCount} tài liệu đang xử lý` : null,
+                        ].filter(Boolean).join(' · ')}.
+                      </span>
+                      <div className="page-header-actions">
+                        {failedCount > 0 && (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            onClick={() => setDocStatusFilter('failed')}
+                          >
+                            Xem tài liệu lỗi
+                          </button>
+                        )}
+                        {awaitingActivationCount > 0 && (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            onClick={() => setDocStatusFilter('awaiting_activation')}
+                          >
+                            Xem tài liệu chờ kích hoạt
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {visibleDocuments.length > 0 && (
+                    <section className="summary-grid" aria-label="Tổng quan văn bản chính sách">
+                      <article className="summary-card">
+                        <div className="summary-card-head">
+                          <span>Văn bản trong chuyên mục</span>
+                          <span className="summary-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /></svg>
+                          </span>
+                        </div>
+                        <strong>{visibleDocuments.length}</strong>
+                        <small>Tệp đã đăng ký trong chuyên mục</small>
+                      </article>
+                      <article className="summary-card success-card">
+                        <div className="summary-card-head">
+                          <span>Phiên bản đang áp dụng</span>
+                          <span className="summary-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg>
+                          </span>
+                        </div>
+                        <strong>{applicableCount}</strong>
+                        <small>Đang hiệu lực cho tra cứu</small>
+                      </article>
+                      <article className="summary-card processing-card">
+                        <div className="summary-card-head">
+                          <span>Đang xử lý</span>
+                          <span className="summary-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+                          </span>
+                        </div>
+                        <strong>{processingCount}</strong>
+                        <small>Đang trích xuất &amp; đồng bộ tìm kiếm</small>
+                      </article>
+                    </section>
                   )}
 
                   <section className="document-panel" aria-label="Danh sách văn bản chính sách">
-                    <div className="panel-heading">
+                    <div className="panel-heading overview-heading">
                       <div>
-                        <span className="panel-kicker">Danh mục văn bản & kiểm soát hiệu lực</span>
                         <h2>Tài liệu thuộc {selectedSubject?.name ?? 'chuyên mục'}</h2>
                         <p>
-                          Chỉ những văn bản có trạng thái Đã lập chỉ mục (INDEXED) và Đang áp dụng mới được đưa vào phạm vi tra cứu của nhân viên mới.
+                          Chỉ văn bản đã sẵn sàng và đang áp dụng mới được đưa vào phạm vi tra cứu của nhân viên.
                         </p>
                       </div>
+
+                      {visibleDocuments.length > 0 && (
+                        <div className="overview-filters">
+                          <input
+                            type="search"
+                            aria-label="Tìm kiếm tài liệu"
+                            placeholder="Tìm tên tài liệu..."
+                            value={docSearch}
+                            onChange={(e) => setDocSearch(e.target.value)}
+                          />
+                          <select
+                            aria-label="Lọc theo trạng thái hiệu lực"
+                            value={docStatusFilter}
+                            onChange={(e) => setDocStatusFilter(
+                              e.target.value as 'all' | 'applicable' | 'awaiting_activation' | 'pending' | 'failed' | 'inactive',
+                            )}
+                          >
+                            <option value="all">Tất cả ({visibleDocuments.length})</option>
+                            <option value="applicable">Đang áp dụng ({applicableCount})</option>
+                            <option value="awaiting_activation">Chờ kích hoạt ({awaitingActivationCount})</option>
+                            <option value="pending">Đang xử lý ({processingCount})</option>
+                            <option value="failed">Lỗi chỉ mục ({failedCount})</option>
+                            <option value="inactive">Ngừng / Hết hiệu lực</option>
+                          </select>
+                        </div>
+                      )}
                     </div>
 
                     {isLoading ? (
@@ -617,40 +887,70 @@ function WorkspaceApp() {
                       <div className="state-message">
                         <strong>Chưa có văn bản chính sách</strong>
                         <span>Nạp tài liệu nội quy đầu tiên để mở phạm vi tra cứu cho chuyên mục này.</span>
+                        {!IS_DEMO_MODE && (
+                          <div style={{ marginTop: '12px' }}>
+                            <button
+                              className="primary-button"
+                              type="button"
+                              onClick={() => setIsUploadDrawerOpen(true)}
+                            >
+                              + Nạp tài liệu đầu tiên
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ) : filteredDocuments.length === 0 ? (
+                      <div className="state-message">
+                        <strong>Không có tài liệu phù hợp bộ lọc</strong>
+                        <span>Thử xóa từ khóa tìm kiếm hoặc chuyển bộ lọc trạng thái về Tất cả.</span>
                       </div>
                     ) : (
                       <div className="table-wrapper">
-                        <table>
+                        <table className="responsive-card-table">
                           <thead>
                             <tr>
                               <th>Văn bản chính sách</th>
-                              <th>Phiên bản</th>
+                              <th>Chương / Phần</th>
                               <th>Khoảng hiệu lực</th>
                               <th>Hiệu lực tra cứu</th>
-                              <th>Trạng thái chỉ mục</th>
+                              <th>Trạng thái xử lý</th>
                               <th>Ngày nạp</th>
-                              {!IS_DEMO_MODE && <th><span className="sr-only">Thao tác</span></th>}
+                              {!IS_DEMO_MODE && <th>Thao tác</th>}
                             </tr>
                           </thead>
                           <tbody>
-                            {visibleDocuments.map((document) => {
+                            {filteredDocuments.map((document) => {
                               const isApplicable = isDocumentApplicableNow(document)
                               const effectiveFrom = document.effective_from ?? document.effective_date
+                              const today = new Intl.DateTimeFormat('en-CA').format(new Date())
+                              const canActivate = document.status === 'INDEXED' && !effectiveFrom
+                              const applicabilityLabel = isApplicable
+                                ? 'Đang áp dụng'
+                                : !effectiveFrom
+                                  ? 'Chưa kích hoạt'
+                                  : effectiveFrom > today
+                                    ? 'Chưa tới ngày hiệu lực'
+                                    : document.effective_until && document.effective_until <= today
+                                      ? 'Đã hết hiệu lực'
+                                      : 'Ngừng áp dụng'
 
                               return (
-                                <tr key={document.document_id}>
-                                  <td>
+                                <tr
+                                  key={document.document_id}
+                                  className={highlightedDocumentId === document.document_id ? 'document-row-highlight' : undefined}
+                                >
+                                  <td data-label="Văn bản chính sách">
                                     <strong>{document.filename}</strong>
                                     <span className="document-type">
                                       {document.file_type.toUpperCase()}
                                     </span>
                                   </td>
-                                  <td>
+                                  <td data-label="Chương / Phần">
                                     <span className="version-pill">
-                                      {document.chapter ? `v${document.chapter}.0` : 'v1.0'}
+                                      {document.chapter !== null ? `Chương ${document.chapter}` : '—'}
                                     </span>
                                   </td>
-                                  <td>
+                                  <td data-label="Khoảng hiệu lực">
                                     {effectiveFrom ? (
                                       <span>
                                         Từ {effectiveFrom}
@@ -660,29 +960,29 @@ function WorkspaceApp() {
                                       <span className="text-muted">Chưa kích hoạt</span>
                                     )}
                                   </td>
-                                  <td>
+                                  <td data-label="Hiệu lực tra cứu">
                                     <span
                                       className={`status ${
                                         isApplicable ? 'status-indexed' : 'status-deleted'
                                       }`}
                                     >
-                                      {isApplicable ? 'Đang áp dụng' : 'Ngừng / Chưa áp dụng'}
+                                      {applicabilityLabel}
                                     </span>
                                   </td>
-                                  <td>
+                                  <td data-label="Trạng thái xử lý">
                                     <span className={`status status-${document.status.toLowerCase()}`}>
                                       {STATUS_LABELS[document.status]}
                                     </span>
                                   </td>
-                                  <td>{formatDate(document.uploaded_at)}</td>
+                                  <td data-label="Ngày nạp">{formatDate(document.uploaded_at)}</td>
                                   {!IS_DEMO_MODE && (
-                                    <td className="actions quiz-table-actions">
-                                      {document.status === 'INDEXED' && !isApplicable && (
+                                    <td data-label="Thao tác" className="actions quiz-table-actions">
+                                      {canActivate && (
                                         <button
                                           className="secondary-button"
                                           type="button"
                                           disabled={activatingId === document.document_id}
-                                          onClick={() => void handleActivateDocument(document)}
+                                          onClick={() => openActivationForm(document)}
                                         >
                                           {activatingId === document.document_id
                                             ? 'Đang kích hoạt...'
@@ -693,7 +993,7 @@ function WorkspaceApp() {
                                         className="danger-button"
                                         type="button"
                                         disabled={deletingId === document.document_id}
-                                        onClick={() => void handleDelete(document)}
+                                        onClick={() => setDeleteTarget(document)}
                                       >
                                         {deletingId === document.document_id ? 'Đang xóa...' : 'Xóa'}
                                       </button>
@@ -707,9 +1007,138 @@ function WorkspaceApp() {
                       </div>
                     )}
                   </section>
-                </>
+                </div>
               ) : (
-                <SubjectLifecyclePanel onLifecycleChanged={handleLifecycleChanged} />
+                <div>
+                  <SubjectLifecyclePanel onLifecycleChanged={handleLifecycleChanged} />
+                </div>
+              )}
+
+              {!IS_DEMO_MODE && (
+                <>
+                  <Drawer
+                    open={isUploadDrawerOpen}
+                    title="Nạp tài liệu chính sách"
+                    description="Tài liệu (PDF, TXT, DOCX, tối đa 10 MB) được kiểm tra chất lượng trước khi kích hoạt hiệu lực tra cứu."
+                    onClose={() => setIsUploadDrawerOpen(false)}
+                  >
+                    <UploadPanel
+                      embedded
+                      subjects={subjects}
+                      subjectId={selectedSubjectId}
+                      documents={visibleDocuments}
+                      onSubjectChange={setSelectedSubjectId}
+                      onSubjectCreated={handleSubjectCreated}
+                      onUploaded={handleDocumentUploaded}
+                    />
+                  </Drawer>
+
+                  <ModalDialog
+                    open={activationTarget !== null}
+                    title="Kích hoạt phiên bản chính sách"
+                    description={
+                      activationTarget
+                        ? `Chọn ngày bắt đầu hiệu lực cho "${activationTarget.filename}".`
+                        : undefined
+                    }
+                    disableClose={activatingId !== null}
+                    onClose={() => setActivationTarget(null)}
+                  >
+                    <form
+                      className="overlay-form"
+                      onSubmit={(e) => void handleConfirmActivateDocument(e)}
+                    >
+                      <label className="field" htmlFor="activate-effective-from">
+                        <span>Ngày bắt đầu hiệu lực</span>
+                        <input
+                          id="activate-effective-from"
+                          type="date"
+                          required
+                          value={activationDate}
+                          onChange={(e) => setActivationDate(e.target.value)}
+                        />
+                      </label>
+                      <label className="field" htmlFor="activate-supersedes-doc">
+                        <span>Thay thế văn bản cũ (tùy chọn)</span>
+                        <select
+                          id="activate-supersedes-doc"
+                          value={activationSupersedesId}
+                          onChange={(e) => setActivationSupersedesId(e.target.value)}
+                        >
+                          <option value="">-- Không thay thế văn bản nào --</option>
+                          {activationTarget && visibleDocuments
+                            .filter((doc) => {
+                              const docFrom = doc.effective_from ?? doc.effective_date
+                              return (
+                                doc.document_id !== activationTarget.document_id
+                                && doc.status === 'INDEXED'
+                                && Boolean(docFrom)
+                                && !doc.effective_until
+                              )
+                            })
+                            .map((doc) => (
+                              <option key={doc.document_id} value={doc.document_id}>
+                                {doc.filename} (từ {doc.effective_from ?? doc.effective_date})
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <div className="overlay-actions">
+                        <button
+                          className="secondary-button"
+                          type="button"
+                          disabled={activatingId !== null}
+                          onClick={() => setActivationTarget(null)}
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          className="primary-button"
+                          type="submit"
+                          disabled={activationTarget !== null && activatingId === activationTarget.document_id}
+                        >
+                          {activationTarget !== null && activatingId === activationTarget.document_id
+                            ? 'Đang kích hoạt...'
+                            : 'Xác nhận kích hoạt'}
+                        </button>
+                      </div>
+                    </form>
+                  </ModalDialog>
+
+                  <ModalDialog
+                    open={deleteTarget !== null}
+                    title="Gỡ văn bản chính sách"
+                    description={
+                      deleteTarget
+                        ? `Xác nhận gỡ "${deleteTarget.filename}" khỏi hệ thống.`
+                        : undefined
+                    }
+                    disableClose={deletingId !== null}
+                    onClose={() => setDeleteTarget(null)}
+                  >
+                    <p className="overlay-impact-note">
+                      Văn bản sẽ bị gỡ khỏi phạm vi tra cứu hiện hành của nhân viên. Hành động này không thể tự hoàn tác từ bảng tài liệu.
+                    </p>
+                    <div className="overlay-actions">
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        disabled={deletingId !== null}
+                        onClick={() => setDeleteTarget(null)}
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        className="danger-button"
+                        type="button"
+                        disabled={deletingId !== null}
+                        onClick={() => void handleConfirmDelete()}
+                      >
+                        {deletingId !== null ? 'Đang xóa...' : 'Xác nhận xóa'}
+                      </button>
+                    </div>
+                  </ModalDialog>
+                </>
               )}
             </>
           )}
@@ -718,10 +1147,9 @@ function WorkspaceApp() {
             <>
               <header className="page-header">
                 <div>
-                  <span className="eyebrow">Dành cho người phụ trách đào tạo</span>
-                  <h1>Biên soạn & Phát hành đề</h1>
+                  <h1>Biên soạn &amp; Phát hành đề</h1>
                   <p>
-                    Khởi tạo đề kiểm tra, nạp nhanh câu hỏi mẫu hoặc thêm câu hỏi mới gắn với văn bản nguồn, và phát hành chính thức cho nhân viên.
+                    Tạo đề kiểm tra nháp, gắn câu hỏi với văn bản chính sách nguồn và phát hành cho nhân viên.
                   </p>
                 </div>
               </header>
@@ -741,11 +1169,9 @@ function WorkspaceApp() {
             <>
               <header className="page-header">
                 <div>
-                  <span className="eyebrow">Báo cáo dành cho người phụ trách đào tạo</span>
-                  <h1>Tổng quan kết quả</h1>
+                  <h1>Tổng quan đào tạo</h1>
                   <p>
-                    Theo dõi kết quả hoàn thành và điểm số bài kiểm tra onboarding ở mức tổng quan
-                    trong phạm vi doanh nghiệp mẫu.
+                    Theo dõi tỷ lệ hoàn thành và kết quả bài kiểm tra onboarding của nhân viên.
                   </p>
                 </div>
               </header>
@@ -761,17 +1187,16 @@ function WorkspaceApp() {
             <>
               <header className="page-header chat-page-header">
                 <div>
-                  <span className="eyebrow">Dành cho nhân viên mới</span>
                   <h1>Tra cứu nội quy</h1>
                   <p>
-                    Nhân viên mới đặt câu hỏi bằng ngôn ngữ tự nhiên trong phạm vi{' '}
+                    Đặt câu hỏi trong phạm vi{' '}
                     <strong>{selectedSubject?.name ?? 'chuyên mục đã chọn'}</strong>
-                    {' '}và kiểm tra trực tiếp văn bản cùng vị trí trích dẫn.
+                    {' '}và đối chiếu trực tiếp với văn bản nguồn.
                   </p>
                 </div>
               </header>
               <ChatPanel
-                documents={visibleDocuments}
+                key={selectedSubjectId}
                 subjectId={selectedSubjectId}
                 subjectName={selectedSubject?.name ?? ''}
               />
@@ -782,10 +1207,9 @@ function WorkspaceApp() {
             <>
               <header className="page-header">
                 <div>
-                  <span className="eyebrow">Dành cho nhân viên mới</span>
                   <h1>Làm bài kiểm tra Onboarding</h1>
                   <p>
-                    Thực hiện bài kiểm tra trắc nghiệm theo các quy định và chính sách đã học; hệ thống sẽ chấm điểm và phản hồi kết quả tức thì.
+                    Hoàn thành bài kiểm tra trắc nghiệm theo quy định hiện hành để ghi nhận kết quả đào tạo.
                   </p>
                 </div>
               </header>
@@ -805,10 +1229,9 @@ function WorkspaceApp() {
             <>
               <header className="page-header">
                 <div>
-                  <span className="eyebrow">Lịch sử cá nhân</span>
                   <h1>Kết quả bài làm của tôi</h1>
                   <p>
-                    Đối chiếu các câu đã làm, kiểm tra câu đúng/sai và xem lại các điều khoản chính sách cần ôn tập thêm.
+                    Xem lại điểm số, từng câu đã làm và các điều khoản chính sách cần ôn tập thêm.
                   </p>
                 </div>
               </header>

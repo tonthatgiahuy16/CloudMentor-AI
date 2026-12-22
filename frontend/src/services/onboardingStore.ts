@@ -1,14 +1,18 @@
 import type { DocumentRecord } from '../types/document'
-import type { AttemptResult } from '../types/quiz'
 
-const ATTEMPTS_HISTORY_KEY = 'cm_onboarding_graded_attempts_v1'
 const DRAFT_QUIZ_CACHE_KEY = 'cm_onboarding_draft_quizzes_v1'
 
-export interface StoredAttemptHistoryItem extends AttemptResult {
-  quiz_title: string
-  subject_id: string
-  subject_name: string
-  completed_at: string
+let draftCacheOwner: string | null = null
+
+function getDraftCacheKey(): string | null {
+  return draftCacheOwner
+    ? `${DRAFT_QUIZ_CACHE_KEY}:${encodeURIComponent(draftCacheOwner)}`
+    : null
+}
+
+export function setDraftCacheOwner(employeeId: string | null): void {
+  // Unscoped legacy drafts have no verifiable owner. Leave them untouched.
+  draftCacheOwner = employeeId
 }
 
 export interface DraftQuizSession {
@@ -62,33 +66,26 @@ export function isDocumentApplicableNow(document: DocumentRecord): boolean {
 }
 
 export function getSavedDraftQuizzes(subjectId: string): DraftQuizSession[] {
-  const all = readJsonStorage<DraftQuizSession[]>(DRAFT_QUIZ_CACHE_KEY, [])
+  const key = getDraftCacheKey()
+  if (!key) return []
+  const all = readJsonStorage<DraftQuizSession[]>(key, [])
   return all.filter((q) => q.subject_id === subjectId && q.status === 'DRAFT')
 }
 
 export function saveDraftQuizSession(session: DraftQuizSession): void {
-  const all = readJsonStorage<DraftQuizSession[]>(DRAFT_QUIZ_CACHE_KEY, [])
+  const key = getDraftCacheKey()
+  if (!key) return
+  const all = readJsonStorage<DraftQuizSession[]>(key, [])
   const filtered = all.filter((q) => q.quiz_id !== session.quiz_id)
-  writeJsonStorage(DRAFT_QUIZ_CACHE_KEY, [session, ...filtered])
+  writeJsonStorage(key, [session, ...filtered])
 }
 
 export function removeDraftQuizSession(quizId: string): void {
-  const all = readJsonStorage<DraftQuizSession[]>(DRAFT_QUIZ_CACHE_KEY, [])
+  const key = getDraftCacheKey()
+  if (!key) return
+  const all = readJsonStorage<DraftQuizSession[]>(key, [])
   writeJsonStorage(
-    DRAFT_QUIZ_CACHE_KEY,
+    key,
     all.filter((q) => q.quiz_id !== quizId),
   )
-}
-
-export function recordCompletedAttempt(item: StoredAttemptHistoryItem): void {
-  const current = readJsonStorage<StoredAttemptHistoryItem[]>(
-    ATTEMPTS_HISTORY_KEY,
-    [],
-  )
-  const filtered = current.filter((a) => a.attempt_id !== item.attempt_id)
-  writeJsonStorage(ATTEMPTS_HISTORY_KEY, [item, ...filtered])
-}
-
-export function getRecordedAttempts(): StoredAttemptHistoryItem[] {
-  return readJsonStorage<StoredAttemptHistoryItem[]>(ATTEMPTS_HISTORY_KEY, [])
 }

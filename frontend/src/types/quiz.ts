@@ -72,6 +72,12 @@ export interface AttemptAnswerResult {
   selected_option_id: string | null
   correct_option_id: string
   is_correct: boolean
+  question_prompt?: string | null
+  selected_option_text?: string | null
+  correct_option_text?: string | null
+  source_document_id?: string | null
+  source_document_filename?: string | null
+  source_document_version?: string | null
 }
 
 export interface AttemptResult {
@@ -84,6 +90,12 @@ export interface AttemptResult {
   total_questions: number
   graded_at?: string | null
   answers: AttemptAnswerResult[]
+}
+
+export interface EmployeeAttemptHistoryItem extends AttemptResult {
+  quiz_title: string
+  subject_id: string
+  subject_name: string
 }
 
 export interface QuizOverview {
