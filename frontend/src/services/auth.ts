@@ -1,4 +1,5 @@
 import { API_BASE_URL } from './apiConfig'
+import { setDraftCacheOwner } from './onboardingStore'
 
 export type UserRole = 'admin' | 'employee'
 
@@ -7,100 +8,83 @@ export interface AuthIdentity {
   role: UserRole
 }
 
-interface TokenResponse {
-  access_token: string
-  token_type: 'bearer'
-  expires_in: number
+interface LoginResponsePayload {
   employee_id: string
   role: UserRole
 }
 
-const TOKEN_STORAGE_KEY = 'cloudmentor.access_token'
+const LEGACY_TOKEN_STORAGE_KEY = 'cloudmentor.access_token'
+
+function removeLegacyToken(): void {
+  try {
+    localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY)
+  } catch {
+    // Browsers can deny storage access even when session cookies work.
+  }
+}
+
+let currentIdentity: AuthIdentity | null = null
+let sessionRevision = 0
 
 function isUserRole(value: unknown): value is UserRole {
   return value === 'admin' || value === 'employee'
 }
 
-function decodeTokenPayload(token: string): Record<string, unknown> | null {
-  const parts = token.split('.')
+export function getIdentity(): AuthIdentity | null {
+  return currentIdentity
+}
 
-  if (parts.length !== 3) {
-    return null
-  }
+export const SESSION_EXPIRED = 'cloudmentor:session-expired'
+
+export function expireSession(identity: AuthIdentity | null): void {
+  if (!identity || identity !== currentIdentity) return
+  clearSession()
+  window.dispatchEvent(new Event(SESSION_EXPIRED))
+}
+
+export async function restoreSession(): Promise<AuthIdentity | null> {
+  const revision = ++sessionRevision
+  removeLegacyToken()
 
   try {
-    const normalized = parts[1]
-      .replace(/-/g, '+')
-      .replace(/_/g, '/')
-    const padded = normalized.padEnd(
-      normalized.length + ((4 - (normalized.length % 4)) % 4),
-      '=',
-    )
-    const json = decodeURIComponent(
-      Array.from(atob(padded))
-        .map(
-          (character) => (
-            `%${character.charCodeAt(0).toString(16).padStart(2, '0')}`
-          ),
-        )
-        .join(''),
-    )
+    const response = await fetch(`${API_BASE_URL}/auth/me`, {
+      credentials: 'include',
+    })
 
-    const payload: unknown = JSON.parse(json)
+    if (revision !== sessionRevision) return null
+    if (!response.ok) {
+      currentIdentity = null
+      setDraftCacheOwner(null)
+      return null
+    }
 
-    return (
-      typeof payload === 'object' && payload !== null
-        ? payload as Record<string, unknown>
-        : null
-    )
+    const payload: unknown = await response.json()
+    if (revision !== sessionRevision) return null
+    if (
+      typeof payload !== 'object'
+      || payload === null
+      || !('employee_id' in payload)
+      || !('role' in payload)
+      || typeof payload.employee_id !== 'string'
+      || !payload.employee_id
+      || !isUserRole(payload.role)
+    ) {
+      currentIdentity = null
+      setDraftCacheOwner(null)
+      return null
+    }
+
+    currentIdentity = {
+      employee_id: payload.employee_id,
+      role: payload.role,
+    }
+    setDraftCacheOwner(currentIdentity.role === 'admin' ? currentIdentity.employee_id : null)
+    return currentIdentity
   } catch {
+    if (revision !== sessionRevision) return null
+    currentIdentity = null
+    setDraftCacheOwner(null)
     return null
-  }
-}
-
-export function getAccessToken(): string | null {
-  const token = localStorage.getItem(TOKEN_STORAGE_KEY)
-
-  if (!token) {
-    return null
-  }
-
-  const payload = decodeTokenPayload(token)
-  const expiresAt = payload?.exp
-
-  if (
-    typeof expiresAt !== 'number'
-    || expiresAt * 1000 <= Date.now()
-  ) {
-    localStorage.removeItem(TOKEN_STORAGE_KEY)
-    return null
-  }
-
-  return token
-}
-
-export function getIdentity(): AuthIdentity | null {
-  const token = getAccessToken()
-
-  if (!token) {
-    return null
-  }
-
-  const payload = decodeTokenPayload(token)
-  const employeeId = payload?.sub
-  const role = payload?.role
-
-  if (
-    typeof employeeId !== 'string'
-    || !employeeId
-    || !isUserRole(role)
-  ) {
-    return null
-  }
-
-  return {
-    employee_id: employeeId,
-    role,
   }
 }
 
@@ -108,50 +92,82 @@ export async function login(
   employeeId: string,
   password: string,
 ): Promise<AuthIdentity> {
-  const body = new URLSearchParams({
-    username: employeeId,
-    password,
-  })
+  const body = new URLSearchParams()
+  body.set('username', employeeId)
+  body.set('password', password)
 
-  const response = await fetch(`${API_BASE_URL}/auth/token`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body,
-  })
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/auth/login`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body,
+    })
+  } catch {
+    throw new Error(
+      'Không thể kết nối đến máy chủ. Vui lòng kiểm tra backend và thử lại.',
+    )
+  }
 
   if (!response.ok) {
     if (response.status === 401) {
       throw new Error('Mã nhân viên hoặc mật khẩu không đúng')
     }
+    if (response.status === 429) {
+      throw new Error('Thử đăng nhập quá nhiều lần. Vui lòng thử lại sau 1 phút.')
+    }
     throw new Error('Không thể đăng nhập. Vui lòng thử lại.')
   }
 
-  const payload: TokenResponse = await response.json()
+  const payload: LoginResponsePayload = await response.json()
 
   if (
-    typeof payload.access_token !== 'string'
+    typeof payload.employee_id !== 'string'
+    || !payload.employee_id
     || !isUserRole(payload.role)
   ) {
     throw new Error('Phản hồi đăng nhập không hợp lệ')
   }
 
-  localStorage.setItem(
-    TOKEN_STORAGE_KEY,
-    payload.access_token,
-  )
+  removeLegacyToken()
+  sessionRevision++
+  currentIdentity = {
+    employee_id: payload.employee_id,
+    role: payload.role,
+  }
+  setDraftCacheOwner(currentIdentity.role === 'admin' ? currentIdentity.employee_id : null)
 
-  const identity = getIdentity()
+  return currentIdentity
+}
 
-  if (!identity) {
-    localStorage.removeItem(TOKEN_STORAGE_KEY)
-    throw new Error('Token đăng nhập không hợp lệ')
+export async function logout(): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    })
+  } catch {
+    throw new Error('Không thể kết nối máy chủ để đăng xuất. Vui lòng thử lại.')
   }
 
-  return identity
+  if (!response.ok) {
+    throw new Error('Không thể đăng xuất khỏi máy chủ. Vui lòng thử lại.')
+  }
+
+  clearSession()
 }
 
 export function clearSession(): void {
-  localStorage.removeItem(TOKEN_STORAGE_KEY)
+  sessionRevision++
+  currentIdentity = null
+  setDraftCacheOwner(null)
+  removeLegacyToken()
 }

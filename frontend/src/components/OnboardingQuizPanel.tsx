@@ -1,3 +1,4 @@
+import { formatScore, hasPassed } from '../services/score'
 import { type FormEvent, useEffect, useState } from 'react'
 
 import {
@@ -12,7 +13,6 @@ import {
 import {
   type DraftQuizSession,
   getSavedDraftQuizzes,
-  recordCompletedAttempt,
   removeDraftQuizSession,
   saveDraftQuizSession,
 } from '../services/onboardingStore'
@@ -47,7 +47,6 @@ const SAMPLE_ONBOARDING_PRESETS = [
       { text: 'Trước ít nhất 07 ngày làm việc', is_correct: false },
       { text: 'Không cần báo trước nếu đã bàn giao xong', is_correct: false },
     ],
-    version: 'v1.0 - Điều 4',
   },
   {
     prompt:
@@ -58,7 +57,6 @@ const SAMPLE_ONBOARDING_PRESETS = [
       { text: 'Tối thiểu 12 ký tự, đổi định kỳ 90 ngày một lần', is_correct: true },
       { text: 'Tối thiểu 16 ký tự, không bắt buộc đổi nếu có 2FA', is_correct: false },
     ],
-    version: 'v1.0 - Điều 5',
   },
   {
     prompt:
@@ -69,7 +67,6 @@ const SAMPLE_ONBOARDING_PRESETS = [
       { text: 'Tối đa 01 ngày mỗi tuần', is_correct: false },
       { text: 'Không giới hạn số ngày làm việc từ xa', is_correct: false },
     ],
-    version: 'v1.0 - Điều 2',
   },
 ]
 
@@ -85,6 +82,7 @@ function OnboardingQuizPanel({
     fixedMode ?? 'take',
   )
   const mode = fixedMode ?? internalMode
+  const session = getIdentity()
 
   const [publishedQuizzes, setPublishedQuizzes] = useState<QuizSummary[]>([])
   const [selectedQuizId, setSelectedQuizId] = useState('')
@@ -101,6 +99,8 @@ function OnboardingQuizPanel({
   )
   const [isSubmittingAttempt, setIsSubmittingAttempt] = useState(false)
   const [takeError, setTakeError] = useState<string | null>(null)
+  const [listRetry, setListRetry] = useState(0)
+  const [detailRetry, setDetailRetry] = useState(0)
 
   // Admin / Reviewer Quiz-authoring state
   const [draftQuizzes, setDraftQuizzes] = useState<DraftQuizSession[]>(() =>
@@ -112,7 +112,6 @@ function OnboardingQuizPanel({
   const [newQuizTitle, setNewQuizTitle] = useState('')
   const [isCreatingQuiz, setIsCreatingQuiz] = useState(false)
   const [isPublishingQuiz, setIsPublishingQuiz] = useState(false)
-  const [isPopulatingPresets, setIsPopulatingPresets] = useState(false)
 
   // Question Authoring inside selected draft quiz
   const [questionPrompt, setQuestionPrompt] = useState('')
@@ -122,10 +121,10 @@ function OnboardingQuizPanel({
   const [optionD, setOptionD] = useState('')
   const [correctIndex, setCorrectIndex] = useState<number>(0)
   const [sourceDocId, setSourceDocId] = useState('')
-  const [sourceVersion, setSourceVersion] = useState('v1.0')
   const [isAddingQuestion, setIsAddingQuestion] = useState(false)
   const [authorFeedback, setAuthorFeedback] = useState<string | null>(null)
   const [authorError, setAuthorError] = useState<string | null>(null)
+  const authorBusy = isCreatingQuiz || isAddingQuestion || isPublishingQuiz
 
   async function loadQuizzesForSubject(targetSubjectId: string) {
     if (!targetSubjectId) {
@@ -162,6 +161,7 @@ function OnboardingQuizPanel({
 
     async function fetchInitialQuizzes() {
       if (!subjectId) return
+      setTakeError(null)
       setIsLoadingQuizzes(true)
       try {
         const list = await getPublishedQuizzes(subjectId)
@@ -189,7 +189,7 @@ function OnboardingQuizPanel({
     return () => {
       isMounted = false
     }
-  }, [subjectId])
+  }, [subjectId, listRetry])
 
   useEffect(() => {
     let isMounted = true
@@ -201,6 +201,7 @@ function OnboardingQuizPanel({
       }
 
       setIsLoadingQuizDetail(true)
+      setActiveQuiz(null)
       setTakeError(null)
 
       try {
@@ -230,11 +231,15 @@ function OnboardingQuizPanel({
     return () => {
       isMounted = false
     }
-  }, [selectedQuizId])
+  }, [selectedQuizId, detailRetry])
 
   const activeDraft = draftQuizzes.find(
     (item) => item.quiz_id === selectedDraftQuizId,
   ) ?? null
+  const unlinkedQuestionCount = activeDraft
+    ? activeDraft.questions.filter((q) => !q.source_document_id).length
+    : 0
+  const hasUnlinkedQuestions = unlinkedQuestionCount > 0
 
   function handleSelectOption(questionId: string, optionId: string) {
     if (submittedResult) return
@@ -248,7 +253,7 @@ function OnboardingQuizPanel({
   async function handleSubmitAttempt(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
-    if (!activeQuiz) return
+    if (!activeQuiz || activeQuiz.quiz_id !== selectedQuizId || isSubmittingAttempt) return
 
     const unansweredCount = activeQuiz.questions.filter(
       (q) => !selectedOptionMap[q.question_id],
@@ -268,6 +273,7 @@ function OnboardingQuizPanel({
       const attemptStart = await startQuizAttempt(
         activeQuiz.quiz_id,
       )
+      if (getIdentity() !== session) return
       const answersPayload = activeQuiz.questions.map((question) => ({
         question_id: question.question_id,
         option_id: selectedOptionMap[question.question_id],
@@ -279,13 +285,6 @@ function OnboardingQuizPanel({
       )
 
       setSubmittedResult(result)
-      recordCompletedAttempt({
-        ...result,
-        quiz_title: activeQuiz.title,
-        subject_id: subjectId,
-        subject_name: subjectName || 'Chuyên mục chính sách',
-        completed_at: new Date().toISOString(),
-      })
       onAttemptSubmitted()
     } catch (requestError) {
       setTakeError(
@@ -318,6 +317,7 @@ function OnboardingQuizPanel({
     setIsCreatingQuiz(true)
     try {
       const created = await createDraftQuiz(subjectId, trimmedTitle)
+      if (getIdentity() !== session) return
       const draftSession: DraftQuizSession = {
         quiz_id: created.quiz_id,
         subject_id: created.subject_id,
@@ -365,6 +365,11 @@ function OnboardingQuizPanel({
       return
     }
 
+    if (!sourceDocId) {
+      setAuthorError('Vui lòng chọn văn bản chính sách nguồn cho câu hỏi trước khi thêm vào đề.')
+      return
+    }
+
     setIsAddingQuestion(true)
 
     try {
@@ -376,9 +381,10 @@ function OnboardingQuizPanel({
           is_correct: idx === correctIndex,
         })),
         source_document_id: sourceDocId || null,
-        source_document_version: sourceVersion.trim() || null,
+        source_document_version: null,
       })
 
+      if (getIdentity() !== session) return
       const updatedDraft: DraftQuizSession = {
         ...activeDraft,
         questions: [...activeDraft.questions, createdQuestion],
@@ -406,50 +412,6 @@ function OnboardingQuizPanel({
     }
   }
 
-  async function handlePopulatePresetQuestions(targetQuizId: string) {
-    if (!targetQuizId) return
-    setIsPopulatingPresets(true)
-    setAuthorError(null)
-    setAuthorFeedback(null)
-
-    const defaultDocId = documents[0]?.document_id ?? ''
-
-    try {
-      let currentDraft = draftQuizzes.find((d) => d.quiz_id === targetQuizId)
-      if (!currentDraft) {
-        setAuthorError('Không tìm thấy đề nháp để nạp câu hỏi.')
-        return
-      }
-
-      for (const preset of SAMPLE_ONBOARDING_PRESETS) {
-        const createdQuestion = await addQuestionToQuiz(targetQuizId, {
-          prompt: preset.prompt,
-          options: preset.options,
-          source_document_id: defaultDocId || null,
-          source_document_version: preset.version,
-        })
-        currentDraft = {
-          ...currentDraft,
-          questions: [...currentDraft.questions, createdQuestion],
-        }
-        saveDraftQuizSession(currentDraft)
-      }
-
-      setDraftQuizzes(getSavedDraftQuizzes(subjectId))
-      setAuthorFeedback(
-        `Đã nạp thành công bộ 3 câu hỏi mẫu vào đề "${currentDraft.title}". Bạn có thể bấm "Phát hành đề" ngay bên dưới!`,
-      )
-    } catch (requestError) {
-      setAuthorError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'Không thể nạp bộ câu hỏi mẫu tự động',
-      )
-    } finally {
-      setIsPopulatingPresets(false)
-    }
-  }
-
   function handleFillPresetIntoForm(index: number) {
     const preset = SAMPLE_ONBOARDING_PRESETS[index]
     if (!preset) return
@@ -460,58 +422,26 @@ function OnboardingQuizPanel({
     setOptionD(preset.options[3]?.text ?? '')
     const correctIdx = preset.options.findIndex((o) => o.is_correct)
     setCorrectIndex(correctIdx >= 0 ? correctIdx : 0)
-    setSourceVersion(preset.version)
-    if (!sourceDocId && documents[0]) {
-      setSourceDocId(documents[0].document_id)
-    }
+    setSourceDocId('')
     setAuthorError(null)
     setAuthorFeedback(
       `Đã điền câu hỏi mẫu ${index + 1} vào form. Bạn có thể kiểm tra và bấm "+ Thêm câu hỏi vào đề nháp".`,
     )
   }
 
-  async function handleQuickCreateAndPopulate() {
-    if (!subjectId) {
-      setAuthorError('Hãy chọn chuyên mục onboarding trước khi tạo đề.')
-      return
-    }
-    setIsCreatingQuiz(true)
-    setAuthorFeedback(null)
-    setAuthorError(null)
-
-    try {
-      const title = 'Kiểm tra nhận thức Quy định & Bảo mật Onboarding 2026'
-      const created = await createDraftQuiz(subjectId, title)
-      const draftSession: DraftQuizSession = {
-        quiz_id: created.quiz_id,
-        subject_id: created.subject_id,
-        title: created.title,
-        status: 'DRAFT',
-        questions: [],
-      }
-      saveDraftQuizSession(draftSession)
-      setDraftQuizzes(getSavedDraftQuizzes(subjectId))
-      setSelectedDraftQuizId(created.quiz_id)
-
-      await handlePopulatePresetQuestions(created.quiz_id)
-    } catch (requestError) {
-      setAuthorError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'Không thể tạo đề mẫu tự động',
-      )
-    } finally {
-      setIsCreatingQuiz(false)
-    }
-  }
-
   async function handlePublishDraft(quizId: string) {
     setAuthorFeedback(null)
     setAuthorError(null)
+    const targetDraft = draftQuizzes.find((item) => item.quiz_id === quizId)
+    if (targetDraft && targetDraft.questions.some((q) => !q.source_document_id)) {
+      setAuthorError('Mỗi câu hỏi trong đề phải được gắn văn bản chính sách nguồn trước khi phát hành.')
+      return
+    }
     setIsPublishingQuiz(true)
 
     try {
       await publishDraftQuiz(quizId)
+      if (getIdentity() !== session) return
       removeDraftQuizSession(quizId)
       const nextDrafts = getSavedDraftQuizzes(subjectId)
       setDraftQuizzes(nextDrafts)
@@ -532,7 +462,7 @@ function OnboardingQuizPanel({
   }
 
   function resolveDocumentLabel(docId: string | null): string {
-    if (!docId) return 'Chính sách nội bộ'
+    if (!docId) return 'Chưa gắn văn bản'
     const found = documents.find((d) => d.document_id === docId)
     return found ? found.filename : `Doc ID: ${docId.slice(0, 8)}...`
   }
@@ -565,12 +495,11 @@ function OnboardingQuizPanel({
       {mode === 'take' ? (
         <div className="quiz-take-container">
           <div className="chat-scope-banner quiz-scope-banner">
-            <span className="chat-context-icon" aria-hidden="true">✓</span>
             <div className="chat-scope-copy">
-              <span>Bài kiểm tra nhận thức chính sách bắt buộc</span>
+              <span>Bài kiểm tra onboarding</span>
               <strong>{subjectName || 'Chưa chọn chuyên mục'}</strong>
               <p>
-                Chỉ các đề kiểm tra ở trạng thái Đã phát hành (PUBLISHED) trong PostgreSQL mới hiển thị cho nhân viên mới.
+                Chỉ các đề kiểm tra đã phát hành mới hiển thị cho nhân viên.
               </p>
             </div>
             {publishedQuizzes.length > 0 && (
@@ -580,7 +509,7 @@ function OnboardingQuizPanel({
                   id="published-quiz-select"
                   value={selectedQuizId}
                   onChange={(e) => setSelectedQuizId(e.target.value)}
-                  disabled={isLoadingQuizzes}
+                  disabled={isLoadingQuizzes || isSubmittingAttempt}
                 >
                   {publishedQuizzes.map((q) => (
                     <option key={q.quiz_id} value={q.quiz_id}>
@@ -596,9 +525,17 @@ function OnboardingQuizPanel({
             <section className="document-panel">
               <div className="state-message">
                 <strong>Đang tải đề kiểm tra chính sách...</strong>
-                <span>Đồng bộ câu hỏi đã duyệt từ máy chủ PostgreSQL.</span>
+                <span>Đang đồng bộ câu hỏi từ hệ thống.</span>
               </div>
             </section>
+          ) : !activeQuiz && takeError ? (
+            <div className="error-banner" role="alert">
+              <span>{takeError}</span>
+              <button type="button" onClick={() => {
+                if (selectedQuizId) setDetailRetry(value => value + 1)
+                else setListRetry(value => value + 1)
+              }}>Thử lại</button>
+            </div>
           ) : !activeQuiz || activeQuiz.questions.length === 0 ? (
             <section className="document-panel">
               <div className="state-message">
@@ -609,33 +546,45 @@ function OnboardingQuizPanel({
               </div>
             </section>
           ) : submittedResult ? (() => {
-            const displayScore =
-              submittedResult.score <= 1.0
-                ? Math.round(submittedResult.score * 100)
-                : Math.round(submittedResult.score)
-            const isPassed = displayScore >= 80
+            const displayScore = formatScore(submittedResult.score)
+            const isPassed = hasPassed(submittedResult.score)
 
             return (
               <section className="quiz-result-panel" aria-live="polite">
                 <div className="summary-grid quiz-score-summary">
                   <article className="summary-card">
-                    <span>Nhân viên thực hiện</span>
+                    <div className="summary-card-head">
+                      <span>Nhân viên thực hiện</span>
+                      <span className="summary-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
+                      </span>
+                    </div>
                     <strong className="quiz-employee-title">{submittedResult.employee_id}</strong>
                     <small>Mã lượt làm: {submittedResult.attempt_id.slice(0, 8)}</small>
                   </article>
                   <article className="summary-card success-card">
-                    <span>Điểm số đạt được</span>
-                    <strong>{displayScore}%</strong>
+                    <div className="summary-card-head">
+                      <span>Điểm số đạt được</span>
+                      <span className="summary-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg>
+                      </span>
+                    </div>
+                    <strong>{displayScore}</strong>
                     <small>
                       Đúng {submittedResult.correct_count} / {submittedResult.total_questions} câu hỏi
                     </small>
                   </article>
                   <article className="summary-card processing-card">
-                    <span>Trạng thái chấm</span>
+                    <div className="summary-card-head">
+                      <span>Mốc tham chiếu (Demo ≥80%)</span>
+                      <span className="summary-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+                      </span>
+                    </div>
                     <strong className={isPassed ? 'quiz-pass-text' : 'quiz-fail-text'}>
-                      {isPassed ? 'ĐẠT YÊU CẦU' : 'CẦN ÔN LẠI'}
+                      {isPassed ? 'ĐẠT MỐC THAM CHIẾU' : 'DƯỚI MỐC THAM CHIẾU'}
                     </strong>
-                    <small>Trạng thái lưu: {submittedResult.status}</small>
+                    <small>Không thay thế kết luận tuân thủ · Lưu: {submittedResult.status}</small>
                   </article>
                 </div>
 
@@ -696,8 +645,10 @@ function OnboardingQuizPanel({
                           <div className="quiz-source-pill">
                             <span>Nguồn đối chiếu:</span>
                             <strong>{resolveDocumentLabel(q.source_document_id)}</strong>
-                            {q.source_document_version && (
-                              <code>Phiên bản {q.source_document_version}</code>
+                            {q.source_document_id && (
+                              <code title={q.source_document_id}>
+                                Bản {q.source_document_id.slice(0, 8)}
+                              </code>
                             )}
                           </div>
                         </li>
@@ -709,18 +660,60 @@ function OnboardingQuizPanel({
             )
           })() : (
             <form className="quiz-take-form" onSubmit={(e) => void handleSubmitAttempt(e)}>
-              <div className="quiz-employee-bar">
-                <div className="field">
-                  <span>Người làm bài</span>
-                  <strong>
-                    {getIdentity()?.employee_id ?? 'Phiên đăng nhập hiện tại'}
-                  </strong>
+              <div className="quiz-employee-card">
+                <div className="quiz-employee-bar">
+                  <div className="field">
+                    <span>Người làm bài</span>
+                    <strong>
+                      {session?.employee_id ?? 'Phiên đăng nhập hiện tại'}
+                    </strong>
+                  </div>
+                  <div className="quiz-progress-box">
+                    <span>Tiến độ trả lời</span>
+                    <strong>
+                      {Object.keys(selectedOptionMap).length} / {activeQuiz.questions.length} câu
+                    </strong>
+                  </div>
                 </div>
-                <div className="quiz-progress-box">
-                  <span>Tiến độ trả lời</span>
-                  <strong>
-                    {Object.keys(selectedOptionMap).length} / {activeQuiz.questions.length} câu
-                  </strong>
+                <div
+                  className="quiz-progress-track"
+                  role="progressbar"
+                  aria-valuenow={Object.keys(selectedOptionMap).length}
+                  aria-valuemin={0}
+                  aria-valuemax={activeQuiz.questions.length}
+                >
+                  <div
+                    className="quiz-progress-fill"
+                    style={{
+                      width: `${
+                        activeQuiz.questions.length > 0
+                          ? Math.round((Object.keys(selectedOptionMap).length / activeQuiz.questions.length) * 100)
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+                <div className="quiz-navigator" aria-label="Điều hướng nhanh câu hỏi">
+                  <span className="quiz-navigator-label">Câu hỏi:</span>
+                  <div className="quiz-navigator-pills">
+                    {activeQuiz.questions.map((q, index) => {
+                      const isAnswered = Boolean(selectedOptionMap[q.question_id])
+                      return (
+                        <button
+                          key={q.question_id}
+                          type="button"
+                          className={`quiz-nav-pill ${isAnswered ? 'is-answered' : ''}`}
+                          onClick={() => {
+                            document
+                              .getElementById(`quiz-question-${index + 1}`)
+                              ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                          }}
+                        >
+                          {index + 1}
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
               </div>
 
@@ -735,12 +728,16 @@ function OnboardingQuizPanel({
                   const chosenOptionId = selectedOptionMap[q.question_id]
 
                   return (
-                    <li key={q.question_id} className="quiz-question-card">
+                    <li
+                      key={q.question_id}
+                      id={`quiz-question-${index + 1}`}
+                      className="quiz-question-card"
+                    >
                       <div className="quiz-question-top">
                         <span className="quiz-question-number">Câu {index + 1}</span>
                         <span className="quiz-lineage-tag">
                           Nguồn: {resolveDocumentLabel(q.source_document_id)}
-                          {q.source_document_version ? ` · ${q.source_document_version}` : ''}
+                          {q.source_document_id ? ` · Bản ${q.source_document_id.slice(0, 8)}` : ''}
                         </span>
                       </div>
 
@@ -760,6 +757,7 @@ function OnboardingQuizPanel({
                               key={opt.option_id}
                               type="button"
                               role="radio"
+                              disabled={isSubmittingAttempt}
                               aria-checked={isSelected}
                               className={`quiz-option-row ${isSelected ? 'is-selected' : ''}`}
                               onClick={() => handleSelectOption(q.question_id, opt.option_id)}
@@ -794,10 +792,33 @@ function OnboardingQuizPanel({
         </div>
       ) : (
         <div className="quiz-author-container">
+          <ol className="author-stepper" aria-label="Quy trình biên soạn đề">
+            <li className={draftQuizzes.length === 0 ? 'is-current' : 'is-done'}>
+              <span className="stepper-index">1</span>
+              <div>
+                <strong>Khởi tạo đề nháp</strong>
+                <span>Đặt tiêu đề đề kiểm tra</span>
+              </div>
+            </li>
+            <li className={activeDraft && activeDraft.questions.length === 0 ? 'is-current' : activeDraft ? 'is-done' : ''}>
+              <span className="stepper-index">2</span>
+              <div>
+                <strong>Biên soạn câu hỏi</strong>
+                <span>Gắn đáp án &amp; văn bản nguồn</span>
+              </div>
+            </li>
+            <li className={activeDraft && activeDraft.questions.length > 0 ? 'is-current' : ''}>
+              <span className="stepper-index">3</span>
+              <div>
+                <strong>Xem trước &amp; Phát hành</strong>
+                <span>Rà soát trước khi mở cho nhân viên</span>
+              </div>
+            </li>
+          </ol>
+
           <section className="upload-panel">
             <div className="upload-heading">
               <div>
-                <span className="panel-kicker">Bước 1 · Khởi tạo đề kiểm tra nháp (DRAFT)</span>
                 <h2>Tạo đề kiểm tra cho {subjectName}</h2>
                 <p>
                   Đề kiểm tra mới luôn bắt đầu ở trạng thái Nháp (DRAFT) để người phụ trách rà soát câu hỏi trước khi phát hành cho nhân viên.
@@ -806,7 +827,7 @@ function OnboardingQuizPanel({
             </div>
 
             <form className="subject-create-form" onSubmit={(e) => void handleCreateDraftQuiz(e)}>
-              <label className="field" htmlFor="new-quiz-title">
+              <label className="form-field" htmlFor="new-quiz-title">
                 <span>Tiêu đề đề kiểm tra onboarding</span>
                 <input
                   id="new-quiz-title"
@@ -814,24 +835,16 @@ function OnboardingQuizPanel({
                   placeholder="VD: Kiểm tra nhận thức Bảo mật & Nghỉ phép năm 2026"
                   value={newQuizTitle}
                   onChange={(e) => setNewQuizTitle(e.target.value)}
-                  disabled={isCreatingQuiz || isPopulatingPresets || !subjectId}
+                  disabled={authorBusy || !subjectId}
                 />
               </label>
               <div className="quiz-table-actions">
                 <button
                   className="primary-button"
                   type="submit"
-                  disabled={isCreatingQuiz || isPopulatingPresets || !subjectId}
+                  disabled={authorBusy || !subjectId}
                 >
                   {isCreatingQuiz ? 'Đang tạo...' : 'Tạo đề nháp mới'}
-                </button>
-                <button
-                  className="secondary-button"
-                  type="button"
-                  disabled={isCreatingQuiz || isPopulatingPresets || !subjectId}
-                  onClick={() => void handleQuickCreateAndPopulate()}
-                >
-                  {isPopulatingPresets ? 'Đang nạp 3 câu hỏi...' : '⚡ Tạo đề & Nạp sẵn 3 câu hỏi mẫu'}
                 </button>
               </div>
             </form>
@@ -852,7 +865,6 @@ function OnboardingQuizPanel({
             <section className="upload-panel">
               <div className="upload-heading">
                 <div>
-                  <span className="panel-kicker">Bước 2 · Biên soạn câu hỏi có gắn nguồn văn bản</span>
                   <h2>Thêm câu hỏi vào đề nháp đang chọn</h2>
                 </div>
 
@@ -860,6 +872,7 @@ function OnboardingQuizPanel({
                   <span>Đề nháp đang biên soạn</span>
                   <select
                     id="draft-quiz-select"
+                    disabled={authorBusy}
                     value={selectedDraftQuizId}
                     onChange={(e) => setSelectedDraftQuizId(e.target.value)}
                   >
@@ -873,19 +886,8 @@ function OnboardingQuizPanel({
               </div>
 
               <div className="quick-presets-row">
-                <div className="preset-quick-actions">
-                  <span className="preset-label">Nạp nhanh dữ liệu:</span>
-                  <button
-                    type="button"
-                    className="secondary-button preset-populate-btn"
-                    disabled={isAddingQuestion || isPopulatingPresets || !activeDraft}
-                    onClick={() => void handlePopulatePresetQuestions(activeDraft?.quiz_id ?? '')}
-                  >
-                    {isPopulatingPresets ? 'Đang nạp 3 câu hỏi...' : '⚡ Nạp nhanh bộ 3 câu hỏi mẫu vào đề'}
-                  </button>
-                </div>
                 <div className="preset-fill-pills">
-                  <span className="preset-label">Hoặc điền thử vào form:</span>
+                  <span className="preset-label">Điền câu mẫu vào form, kiểm tra và chọn văn bản nguồn:</span>
                   <button
                     type="button"
                     className="prompt-pill"
@@ -981,38 +983,31 @@ function OnboardingQuizPanel({
                   </label>
 
                   <label className="field" htmlFor="quiz-source-doc">
-                    <span>Văn bản chính sách gốc (Lineage)</span>
+                    <span>Văn bản chính sách nguồn (Bắt buộc)</span>
                     <select
                       id="quiz-source-doc"
+                      required
                       value={sourceDocId}
                       onChange={(e) => setSourceDocId(e.target.value)}
                     >
                       <option value="">-- Chọn văn bản nguồn --</option>
-                      {documents.map((doc) => (
-                        <option key={doc.document_id} value={doc.document_id}>
-                          {doc.filename}
-                        </option>
-                      ))}
+                      {documents
+                        .filter((doc) => !doc.status || doc.status === 'INDEXED')
+                        .map((doc) => (
+                          <option key={doc.document_id} value={doc.document_id}>
+                            {doc.filename}
+                          </option>
+                        ))}
                     </select>
                   </label>
 
-                  <label className="field" htmlFor="quiz-source-ver">
-                    <span>Phiên bản / Điều khoản</span>
-                    <input
-                      id="quiz-source-ver"
-                      type="text"
-                      placeholder="VD: v2.0 - Điều 4"
-                      value={sourceVersion}
-                      onChange={(e) => setSourceVersion(e.target.value)}
-                    />
-                  </label>
                 </div>
 
                 <div className="quiz-author-actions">
                   <button
                     className="secondary-button"
                     type="submit"
-                    disabled={isAddingQuestion || isPopulatingPresets}
+                    disabled={authorBusy}
                   >
                     {isAddingQuestion ? 'Đang lưu câu hỏi...' : '+ Thêm câu hỏi vào đề nháp'}
                   </button>
@@ -1020,7 +1015,12 @@ function OnboardingQuizPanel({
                     <button
                       className="primary-button"
                       type="button"
-                      disabled={isPublishingQuiz || isPopulatingPresets}
+                      disabled={authorBusy || hasUnlinkedQuestions}
+                      title={
+                        hasUnlinkedQuestions
+                          ? 'Cần gắn văn bản chính sách nguồn cho mọi câu hỏi trước khi phát hành'
+                          : undefined
+                      }
                       onClick={() => void handlePublishDraft(activeDraft.quiz_id)}
                     >
                       {isPublishingQuiz
@@ -1030,6 +1030,60 @@ function OnboardingQuizPanel({
                   )}
                 </div>
               </form>
+            </section>
+          )}
+
+          {activeDraft && activeDraft.questions.length > 0 && (
+            <section className="document-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Xem trước: {activeDraft.title} ({activeDraft.questions.length} câu)</h2>
+                  <p>
+                    {hasUnlinkedQuestions
+                      ? `Có ${unlinkedQuestionCount} câu hỏi chưa gắn văn bản chính sách nguồn — không thể phát hành cho đến khi bổ sung nguồn.`
+                      : 'Kiểm tra lại nội dung câu hỏi, đáp án và văn bản nguồn trước khi phát hành chính thức.'}
+                  </p>
+                </div>
+                <button
+                  className="primary-button"
+                  type="button"
+                  disabled={authorBusy || hasUnlinkedQuestions}
+                  title={
+                    hasUnlinkedQuestions
+                      ? 'Cần gắn văn bản chính sách nguồn cho mọi câu hỏi trước khi phát hành'
+                      : undefined
+                  }
+                  onClick={() => void handlePublishDraft(activeDraft.quiz_id)}
+                >
+                  {isPublishingQuiz ? 'Đang phát hành...' : 'Phát hành đề này'}
+                </button>
+              </div>
+              <ol className="draft-preview-list">
+                {activeDraft.questions.map((q, idx) => (
+                  <li key={q.question_id} className="draft-preview-item">
+                    <div className="draft-preview-head">
+                      <span className="quiz-question-number">Câu {idx + 1}</span>
+                      {q.source_document_id ? (
+                        <span className="version-pill" title={q.source_document_id}>
+                          Bản {q.source_document_id.slice(0, 8)}
+                        </span>
+                      ) : (
+                        <span className="status status-failed" role="note">
+                          Chưa gắn văn bản nguồn
+                        </span>
+                      )}
+                    </div>
+                    <p className="draft-preview-prompt">{q.prompt}</p>
+                    <ul className="draft-preview-options">
+                      {q.options.map((opt, optIdx) => (
+                        <li key={opt.option_id}>
+                          <span>{POSITION_KEYS[optIdx] ?? optIdx + 1}.</span> {opt.text}
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ol>
             </section>
           )}
 
@@ -1045,7 +1099,7 @@ function OnboardingQuizPanel({
               <p className="state-message">Chưa có đề kiểm tra nào trong chuyên mục này.</p>
             ) : (
               <div className="table-wrapper">
-                <table>
+                <table className="responsive-card-table">
                   <thead>
                     <tr>
                       <th>Tiêu đề đề kiểm tra</th>
@@ -1058,22 +1112,22 @@ function OnboardingQuizPanel({
                   <tbody>
                     {draftQuizzes.map((draft) => (
                       <tr key={draft.quiz_id}>
-                        <td>
+                        <td data-label="Tiêu đề đề kiểm tra">
                           <strong>{draft.title}</strong>
                           <span className="document-type">Bản nháp đang biên soạn</span>
                         </td>
-                        <td>{draft.questions.length} câu</td>
-                        <td>
+                        <td data-label="Số câu hỏi">{draft.questions.length} câu</td>
+                        <td data-label="Trạng thái">
                           <span className="status status-processing">Chờ duyệt (DRAFT)</span>
                         </td>
-                        <td>
+                        <td data-label="Mã định danh">
                           <code>{draft.quiz_id.slice(0, 12)}...</code>
                         </td>
-                        <td className="actions quiz-table-actions">
+                        <td data-label="Thao tác" className="actions quiz-table-actions">
                           <button
                             type="button"
                             className="primary-button"
-                            disabled={draft.questions.length === 0 || isPublishingQuiz}
+                            disabled={draft.questions.length === 0 || authorBusy || draft.questions.some((q) => !q.source_document_id)}
                             onClick={() => void handlePublishDraft(draft.quiz_id)}
                           >
                             Phát hành ngay
@@ -1083,18 +1137,18 @@ function OnboardingQuizPanel({
                     ))}
                     {publishedQuizzes.map((pub) => (
                       <tr key={pub.quiz_id}>
-                        <td>
+                        <td data-label="Tiêu đề đề kiểm tra">
                           <strong>{pub.title}</strong>
                           <span className="document-type">Đề chính thức cho nhân viên</span>
                         </td>
-                        <td>{pub.question_count} câu</td>
-                        <td>
+                        <td data-label="Số câu hỏi">{pub.question_count} câu</td>
+                        <td data-label="Trạng thái">
                           <span className="status status-indexed">Đã phát hành (PUBLISHED)</span>
                         </td>
-                        <td>
+                        <td data-label="Mã định danh">
                           <code>{pub.quiz_id.slice(0, 12)}...</code>
                         </td>
-                        <td className="actions quiz-table-actions">
+                        <td data-label="Thao tác" className="actions quiz-table-actions">
                           <span className="version-pill">Sẵn sàng phục vụ nhân viên</span>
                         </td>
                       </tr>

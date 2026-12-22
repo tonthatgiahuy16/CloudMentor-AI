@@ -6,6 +6,7 @@ import {
   getSubjectTrash,
   restoreSubject,
 } from '../services/api'
+import { ModalDialog } from './Overlay'
 import type {
   SubjectRecord,
   SubjectTrashRecord,
@@ -74,6 +75,9 @@ function SubjectLifecyclePanel({
   const [pendingAction, setPendingAction] = useState<
     PendingAction | null
   >(null)
+  const [confirmDeleteSubject, setConfirmDeleteSubject] = useState<
+    SubjectRecord | null
+  >(null)
 
   async function refreshSubjects() {
     const [activeResult, trashResult] = await Promise.all([
@@ -128,14 +132,9 @@ function SubjectLifecyclePanel({
     ])
   }
 
-  async function handleDelete(subject: SubjectRecord) {
-    const confirmed = window.confirm(
-      `Thu hồi chuyên mục "${subject.name}" khỏi phạm vi tra cứu?\n\n`
-      + 'Chỉ mục Chroma sẽ được gỡ bỏ để nhân viên không tra cứu nhầm, '
-      + 'nhưng tệp gốc chuẩn và bản ghi PostgreSQL vẫn được bảo toàn để tái tạo.',
-    )
-
-    if (!confirmed || pendingAction) return
+  async function handleConfirmDelete() {
+    if (!confirmDeleteSubject || pendingAction) return
+    const subject = confirmDeleteSubject
 
     setPendingAction({
       subjectId: subject.subject_id,
@@ -146,6 +145,7 @@ function SubjectLifecyclePanel({
 
     try {
       const result = await deleteSubject(subject.subject_id)
+      setConfirmDeleteSubject(null)
 
       await reloadAfterAction()
       setSuccess(
@@ -154,6 +154,7 @@ function SubjectLifecyclePanel({
         + `${result.deleted_chunks} vector dẫn xuất đã được gỡ khỏi Chroma.`,
       )
     } catch (requestError) {
+      setConfirmDeleteSubject(null)
       setError(
         requestError instanceof Error
           ? formatLifecycleError(requestError.message)
@@ -270,7 +271,6 @@ function SubjectLifecyclePanel({
         <section className="subject-column">
           <div className="subject-column-heading">
             <div>
-              <span className="subject-column-kicker">Phạm vi hiện hành</span>
               <h2>Chuyên mục đang hoạt động</h2>
             </div>
             <span className="subject-count">{activeSubjects.length}</span>
@@ -305,7 +305,7 @@ function SubjectLifecyclePanel({
                     <button
                       className="danger-button"
                       type="button"
-                      onClick={() => void handleDelete(subject)}
+                      onClick={() => setConfirmDeleteSubject(subject)}
                       disabled={pendingAction !== null}
                     >
                       {isDeleting ? 'Đang thu hồi...' : 'Thu hồi chỉ mục'}
@@ -320,7 +320,6 @@ function SubjectLifecyclePanel({
         <section className="subject-column subject-trash-column">
           <div className="subject-column-heading">
             <div>
-              <span className="subject-column-kicker">Tái tạo từ Source Storage</span>
               <h2>Chuyên mục đã lưu trữ</h2>
             </div>
             <span className="subject-count">{trashSubjects.length}</span>
@@ -384,6 +383,41 @@ function SubjectLifecyclePanel({
           )}
         </section>
       </div>
+      <ModalDialog
+        open={confirmDeleteSubject !== null}
+        title="Thu hồi chỉ mục chuyên mục"
+        description={
+          confirmDeleteSubject
+            ? `Xác nhận đưa "${confirmDeleteSubject.name}" ra khỏi phạm vi tra cứu hiện tại.`
+            : undefined
+        }
+        disableClose={pendingAction?.type === 'delete'}
+        onClose={() => setConfirmDeleteSubject(null)}
+      >
+        <p className="overlay-impact-note">
+          Chỉ mục Chroma sẽ được gỡ bỏ để nhân viên không tra cứu nhầm. Tệp gốc chuẩn và bản ghi PostgreSQL vẫn được bảo toàn để tái tạo khi cần.
+        </p>
+        <div className="overlay-actions">
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={pendingAction?.type === 'delete'}
+            onClick={() => setConfirmDeleteSubject(null)}
+          >
+            Hủy
+          </button>
+          <button
+            className="danger-button"
+            type="button"
+            disabled={pendingAction?.type === 'delete'}
+            onClick={() => void handleConfirmDelete()}
+          >
+            {pendingAction?.type === 'delete'
+              ? 'Đang thu hồi...'
+              : 'Xác nhận thu hồi'}
+          </button>
+        </div>
+      </ModalDialog>
     </section>
   )
 }

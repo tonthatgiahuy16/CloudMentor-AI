@@ -6,7 +6,7 @@ import type {
   UploadDocumentResult,
 } from '../types/document'
 import { API_BASE_URL } from './apiConfig'
-import { getAccessToken } from './auth'
+import { expireSession, getIdentity } from './auth'
 
 import type {
   DeleteSubjectResult,
@@ -15,11 +15,12 @@ import type {
   SubjectTrashRecord,
 } from '../types/subject'
 
-import type { ChatResponse } from '../types/chat'
+import type { ChatResponse, ChatScope } from '../types/chat'
 import type {
   AttemptAnswerSubmitInput,
   AttemptResult,
   AttemptStartResponse,
+  EmployeeAttemptHistoryItem,
   QuizCreateResponse,
   QuizOverview,
   QuizPublic,
@@ -33,17 +34,17 @@ async function authenticatedFetch(
   input: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  const token = getAccessToken()
   const headers = new Headers(init.headers)
+  headers.set('X-Requested-With', 'XMLHttpRequest')
 
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`)
-  }
-
-  return fetch(input, {
+  const identity = getIdentity()
+  const response = await fetch(input, {
     ...init,
     headers,
+    credentials: 'include',
   })
+  if (response.status === 401) expireSession(identity)
+  return response
 }
 
 async function getErrorMessage(
@@ -284,8 +285,12 @@ export async function uploadDocument(
         effectiveFrom: input.effectiveDate,
         supersedesDocumentId: input.supersedesDocumentId ?? null,
       })
-    } catch {
-      // If activation fails, document remains INDEXED and can be activated from the table
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Không rõ nguyên nhân'
+      throw new Error(
+        `Đã tải lên và lập chỉ mục "${result.filename}" nhưng chưa kích hoạt hiệu lực. Mã văn bản ${result.document_id}. Vào Kho chính sách để kích hoạt lại. Chi tiết: ${reason}`,
+        { cause: error },
+      )
     }
   }
 
@@ -311,6 +316,14 @@ export async function deleteDocument(
     )
   }
 
+  return response.json()
+}
+
+export async function getChatScope(subjectId: string): Promise<ChatScope> {
+  const response = await authenticatedFetch(
+    `${API_BASE_URL}/chat/scope?subject_id=${encodeURIComponent(subjectId)}`,
+  )
+  if (!response.ok) throw new Error('Unable to load chat scope')
   return response.json()
 }
 
@@ -541,6 +554,23 @@ export async function getQuizAttemptResults(
       await getErrorMessage(
         response,
         'Không thể tải lịch sử lượt làm bài từ máy chủ',
+      ),
+    )
+  }
+
+  return response.json()
+}
+
+export async function getMyAttemptResults(): Promise<EmployeeAttemptHistoryItem[]> {
+  const response = await authenticatedFetch(
+    `${API_BASE_URL}/quizzes/my-attempts`,
+  )
+
+  if (!response.ok) {
+    throw new Error(
+      await getErrorMessage(
+        response,
+        'Không thể tải lịch sử bài kiểm tra cá nhân từ máy chủ',
       ),
     )
   }

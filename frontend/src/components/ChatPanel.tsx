@@ -1,18 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 
-import { askQuestion } from '../services/api'
-import { isDocumentApplicableNow } from '../services/onboardingStore'
+import { askQuestion, getChatScope } from '../services/api'
 import type {
   ChatResponse,
+  ChatScope,
   ChatSource,
 } from '../types/chat'
-import type { DocumentRecord } from '../types/document'
 
 import ReactMarkdown from 'react-markdown'
 
 interface ChatPanelProps {
-  documents: DocumentRecord[]
   subjectId: string
   subjectName: string
 }
@@ -24,7 +22,6 @@ const SAMPLE_POLICY_QUESTIONS = [
 ] as const
 
 function ChatPanel({
-  documents,
   subjectId,
   subjectName,
 }: ChatPanelProps) {
@@ -33,8 +30,20 @@ function ChatPanel({
   const [isAsking, setIsAsking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [expandedChunks, setExpandedChunks] = useState<Record<string, boolean>>({})
 
-  const applicableDocs = documents.filter((d) => isDocumentApplicableNow(d))
+  const [scope, setScope] = useState<ChatScope | null>(null)
+  const [scopeFailed, setScopeFailed] = useState(false)
+
+  useEffect(() => {
+    if (!subjectId) return
+    let active = true
+    getChatScope(subjectId).then(
+      (data) => { if (active) setScope(data) },
+      () => { if (active) setScopeFailed(true) },
+    )
+    return () => { active = false }
+  }, [subjectId])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -45,6 +54,7 @@ function ChatPanel({
     setIsAsking(true)
     setError(null)
     setResult(null)
+    setExpandedChunks({})
 
     try {
       setResult(await askQuestion(text, subjectId))
@@ -59,12 +69,6 @@ function ChatPanel({
     }
   }
 
-  function getDocumentRecord(documentId: string): DocumentRecord | undefined {
-    return documents.find(
-      (document) => document.document_id === documentId,
-    )
-  }
-
   function handleCopyId(id: string) {
     void navigator.clipboard?.writeText(id)
     setCopiedId(id)
@@ -75,15 +79,18 @@ function ChatPanel({
     <section className="chat-workspace" aria-label="Tra cứu chính sách có dẫn nguồn">
       <div className="chat-main-column">
         <div className="chat-scope-banner">
-          <span className="chat-context-icon" aria-hidden="true">P</span>
           <div className="chat-scope-copy">
-            <span>Phạm vi chính sách hiện hành · PostgreSQL Allow-list</span>
-            <strong>{subjectName || 'Chưa chọn chuyên mục onboarding'}</strong>
+            <span>Phạm vi tra cứu</span>
+            <strong>{subjectName || 'Chưa chọn chuyên mục'}</strong>
             <p>
-              {applicableDocs.length} văn bản đang áp dụng trên tổng số {documents.length} bản ghi trong chuyên mục này.
+              {!subjectId ? 'Hãy chọn chuyên mục để tra cứu.'
+                : scopeFailed ? 'Không thể tải số lượng văn bản.'
+                  : scope
+                    ? `${scope.applicable_count} văn bản đang áp dụng trên tổng số ${scope.total_count} văn bản trong chuyên mục.`
+                    : 'Đang tải số lượng văn bản…'}
             </p>
           </div>
-          <span className="scope-guard-badge">Fail-closed</span>
+          <span className="scope-guard-badge">Chỉ dùng văn bản hiệu lực</span>
         </div>
 
         <div className="chat-panel">
@@ -119,6 +126,7 @@ function ChatPanel({
               </span>
               <button
                 type="submit"
+                className="primary-button"
                 disabled={
                   isAsking
                   || !question.trim()
@@ -166,8 +174,8 @@ function ChatPanel({
       <aside className="evidence-panel" aria-label="Nguồn đối chiếu chính sách">
         <div className="evidence-heading">
           <div>
-            <span className="panel-kicker">Truy vết nguồn (Lineage)</span>
-            <h2>Văn bản & vị trí nguồn</h2>
+            <span className="panel-kicker">Nguồn đối chiếu</span>
+            <h2>Văn bản &amp; vị trí trích dẫn</h2>
           </div>
           <span className="evidence-count">{result?.sources.length ?? 0}</span>
         </div>
@@ -175,24 +183,48 @@ function ChatPanel({
         {result && result.sources.length > 0 ? (
           <ol className="evidence-list">
             {result.sources.map((source) => {
-              const docRecord = getDocumentRecord(source.document_id)
-              const docTitle = docRecord?.filename ?? source.source
-
               return (
                 <li key={source.chunk_id}>
                   <span className="evidence-index">{source.chunk_index + 1}</span>
                   <div>
-                    <strong>{docTitle}</strong>
+                    <strong>{source.source}</strong>
                     <div className="evidence-meta-row">
                       <span className="evidence-location-tag">
                         {formatSourceLocation(source)}
                       </span>
-                      {docRecord?.effective_date && (
+                      {source.effective_date && (
                         <span className="evidence-date-tag">
-                          Hiệu lực: {docRecord.effective_date}
+                          Hiệu lực: {source.effective_date}
                         </span>
                       )}
                     </div>
+                    {source.excerpt ? (
+                      <div className="evidence-excerpt-box">
+                        <blockquote className="evidence-excerpt">
+                          {expandedChunks[source.chunk_id] || source.excerpt.length <= 220
+                            ? source.excerpt
+                            : `${source.excerpt.slice(0, 220)}…`}
+                        </blockquote>
+                        {source.excerpt.length > 220 && (
+                          <button
+                            type="button"
+                            className="evidence-toggle-button"
+                            onClick={() =>
+                              setExpandedChunks((prev) => ({
+                                ...prev,
+                                [source.chunk_id]: !prev[source.chunk_id],
+                              }))
+                            }
+                          >
+                            {expandedChunks[source.chunk_id] ? 'Thu gọn' : 'Xem đầy đủ'}
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="evidence-excerpt-empty">
+                        Không có đoạn trích nội dung đi kèm.
+                      </p>
+                    )}
                     <button
                       type="button"
                       className="evidence-id-button"

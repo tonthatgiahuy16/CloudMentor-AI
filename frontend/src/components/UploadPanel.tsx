@@ -45,15 +45,17 @@ interface UploadPanelProps {
   subjects: SubjectRecord[]
   subjectId: string
   documents?: DocumentRecord[]
+  embedded?: boolean
   onSubjectChange: (subjectId: string) => void
   onSubjectCreated: (subject: SubjectRecord) => void
-  onUploaded: () => Promise<void>
+  onUploaded: (documentId?: string) => Promise<void>
 }
 
 function UploadPanel({
   subjects,
   subjectId,
   documents = [],
+  embedded = false,
   onSubjectChange,
   onSubjectCreated,
   onUploaded,
@@ -84,6 +86,11 @@ function UploadPanel({
 
     const name = newSubjectName.trim()
     if (!name || isCreatingSubject) return
+
+    if ((name.match(/\p{L}/gu) ?? []).length < 2) {
+      setError('Tên chuyên mục cần ít nhất hai chữ cái để dễ nhận biết.')
+      return
+    }
 
     setIsCreatingSubject(true)
     setError(null)
@@ -213,7 +220,7 @@ function UploadPanel({
         !Number.isInteger(chapterNumber)
         || chapterNumber < 1
       ) {
-        setError('Số phiên bản phải là số nguyên lớn hơn 0')
+        setError('Số chương / phần phải là số nguyên lớn hơn 0')
         return
       }
     }
@@ -232,16 +239,22 @@ function UploadPanel({
 
       setSuccess(
         activateOnUpload
-          ? `Đã lập chỉ mục và kích hoạt hiệu lực cho ${result.filename} (${result.chunks} đoạn dữ liệu)`
-          : `Đã lập chỉ mục ${result.filename} (${result.chunks} đoạn dữ liệu) ở trạng thái chờ kích hoạt`,
+          ? `Đã xử lý và kích hoạt hiệu lực cho ${result.filename} (${result.chunks} đoạn nội dung)`
+          : `Đã xử lý ${result.filename} (${result.chunks} đoạn nội dung) ở trạng thái chờ kích hoạt`,
       )
       setFile(null)
       setChapter('')
       setSupersedesId('')
       formRef.current?.reset()
 
-      await onUploaded()
+      await onUploaded(result.document_id)
     } catch (requestError) {
+      setSuccess(null)
+      try {
+        await onUploaded()
+      } catch {
+        // Keep the upload or activation error visible.
+      }
       setError(
         requestError instanceof Error
           ? requestError.message
@@ -253,20 +266,20 @@ function UploadPanel({
   }
 
   return (
-    <section className="upload-panel">
-      <div className="upload-heading">
-        <div>
-          <span className="eyebrow">Quản trị văn bản & phiên bản</span>
-          <h2>Nạp tài liệu Onboarding</h2>
-          <p>
-            Văn bản gốc (PDF, TXT, DOCX) được lưu trữ chuẩn hóa, lập chỉ mục Chroma
-            và xác thực số lượng đoạn trước khi kích hoạt hiệu lực trong PostgreSQL.
-          </p>
+    <section className={embedded ? 'upload-panel is-embedded' : 'upload-panel'}>
+      {!embedded && (
+        <div className="upload-heading">
+          <div>
+            <h2>Nạp tài liệu chính sách</h2>
+            <p>
+              Tài liệu (PDF, TXT, DOCX) được lưu trữ, trích xuất và kiểm tra chất lượng trước khi kích hoạt hiệu lực tra cứu.
+            </p>
+          </div>
+          <span className="upload-limit">
+            PDF · TXT · DOCX · tối đa 10 MB
+          </span>
         </div>
-        <span className="upload-limit">
-          PDF · TXT · DOCX · tối đa 10 MB
-        </span>
-      </div>
+      )}
 
       <div className="ingestion-context">
         <div>
@@ -327,7 +340,7 @@ function UploadPanel({
       >
         <div className="upload-form upload-form-versioned">
           <label className="form-field chapter-field">
-            <span>Phiên bản (v)</span>
+            <span>Chương / Phần</span>
             <input
               type="number"
               min="1"
@@ -381,7 +394,8 @@ function UploadPanel({
               || subjects.length === 0
             }
           >
-            {isUploading ? 'Đang lập chỉ mục...' : 'Nạp văn bản'}
+            {isUploading && <span className="button-spinner" aria-hidden="true" />}
+            {isUploading ? 'Đang nạp và xử lý...' : 'Nạp văn bản'}
           </button>
         </div>
 
@@ -405,7 +419,7 @@ function UploadPanel({
                 <option value="">Không thay thế (áp dụng song song)</option>
                 {activeSubjectDocs.map((doc) => (
                   <option key={doc.document_id} value={doc.document_id}>
-                    Thay thế: {doc.filename} {doc.chapter ? `(v${doc.chapter})` : ''}
+                    Thay thế: {doc.filename} {doc.chapter ? `(Chương ${doc.chapter})` : ''}
                   </option>
                 ))}
               </select>
@@ -421,7 +435,7 @@ function UploadPanel({
       )}
 
       {success && (
-        <p className="form-message success-message">
+        <p className="form-message success-message" role="status">
           {success}
         </p>
       )}
